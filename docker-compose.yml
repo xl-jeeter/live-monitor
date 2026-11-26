@@ -1,0 +1,40 @@
+services:
+  live-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 国内网络默认走 goproxy.cn
+        GOPROXY: "${GOPROXY:-https://goproxy.cn,direct}"
+        # 容器内运行用户的 uid/gid，需与宿主机 ./data 的属主一致，
+        # 否则 SQLite 会报 "attempt to write a readonly database"。
+        # 用 `id -u` / `id -g` 查自己的值后写进 .env。
+        PUID: "${PUID:-1000}"
+        PGID: "${PGID:-1000}"
+    image: live-monitor:latest
+    container_name: live-monitor
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # SQLite 单文件数据库持久化到宿主机 ./data
+      - ./data:/data
+    environment:
+      # 重要：请修改为强密码！
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-admin123}"
+      LISTEN_ADDR: ":8080"
+      DB_PATH: "/data/monitor.db"
+      TZ: "Asia/Shanghai"
+      # 可选：覆盖 QQ OpenAPI 域名（默认 https://api.bot.qq.com）
+      QQ_API_BASE: "${QQ_API_BASE:-}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/auth/config"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

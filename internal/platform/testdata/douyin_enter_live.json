@@ -1,0 +1,44 @@
+{
+ "data": {
+  "data": [
+   {
+    "id_str": "7712349946178980649",
+    "status": 2,
+    "status_str": "2",
+    "title": "本质3300高手接不到单子沦落到一个墨镜上超影（3200以下禁止我）",
+    "user_count_str": "54",
+    "like_count": 5888,
+    "room_view_stats": {
+     "is_hidden": false,
+     "display_short": "54",
+     "display_middle": "54",
+     "display_long": "54在线观众",
+     "display_value": 54,
+     "display_version": 1663849727,
+     "incremental": false,
+     "display_type": 1,
+     "display_short_anchor": "54",
+     "display_middle_anchor": "54",
+     "display_long_anchor": "54在线观众"
+    }
+   }
+  ],
+  "enter_room_id": "7712349946178980649",
+  "user": {
+   "id_str": "385291948404329",
+   "nickname": "小白朽（下午一点播）",
+   "avatar_thumb": {
+    "url_list": [
+     "https://p11.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813c000-ce_okklcAfrBoA08EIpCnFfECwAgFVAZKEb9ADrAd.jpeg?from=3067671334",
+     "https://p3.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813c000-ce_okklcAfrBoA08EIpCnFfECwAgFVAZKEb9ADrAd.jpeg?from=3067671334",
+     "https://p26.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813c000-ce_okklcAfrBoA08EIpCnFfECwAgFVAZKEb9ADrAd.jpeg?from=3067671334"
+    ]
+   },
+   "sec_uid": "MS4wLjABAAAAeHZh9I7BjyEqzSm91MIVLYzlFyWh-9m0byKj4V_mH8M"
+  }
+ },
+ "extra": {
+  "now": 1795684649506
+ },
+ "status_code": 0
+}

@@ -1,0 +1,32 @@
+{
+ "data": {
+  "data": [
+   {
+    "id_str": "7712373094341790499",
+    "status": 4,
+    "status_str": "4",
+    "title": "天才少年",
+    "user_count_str": "0",
+    "like_count": 0,
+    "room_view_stats": null
+   }
+  ],
+  "enter_room_id": "7712373094341790499",
+  "user": {
+   "id_str": "3765195659032862",
+   "nickname": "悟悟(26号播)",
+   "avatar_thumb": {
+    "url_list": [
+     "https://p26.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_o4ElIABA7KzSAHGTeLCJedAeVA4BDIAAEglAEy.jpeg?from=3067671334",
+     "https://p11.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_o4ElIABA7KzSAHGTeLCJedAeVA4BDIAAEglAEy.jpeg?from=3067671334",
+     "https://p3.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_o4ElIABA7KzSAHGTeLCJedAeVA4BDIAAEglAEy.jpeg?from=3067671334"
+    ]
+   },
+   "sec_uid": "MS4wLjABAAAAV_RZl9kzP7GcXZFeV5K9rMrv-w-qeiVlCoO0dsiJDV1oA43ojXIADg1wNsGxMKhF"
+  }
+ },
+ "extra": {
+  "now": 1795684598912
+ },
+ "status_code": 0
+}

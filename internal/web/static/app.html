@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>直播监控</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="/"><span class="brand-dot"></span><span class="brand-text">直播监控</span></a>
+  <nav class="nav">
+    <a href="/" data-nav="monitor">监控</a>
+    <a href="/settings" data-nav="settings">设置</a>
+  </nav>
+  <div class="topbar-spacer"></div>
+  <div class="topbar-actions">
+    <span id="sse-state" class="tag" title="实时连接状态">连接中…</span>
+    <button id="theme-toggle" class="icon-btn" title="切换深浅色" type="button">◐</button>
+    <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">退出</button>
+  </div>
+</header>
+
+<main class="container">
+
+  <div id="default-pwd-banner" class="banner" hidden>
+    <span>⚠️</span>
+    <span>你正在使用默认密码 <code>admin123</code>，请通过环境变量 <code>ADMIN_PASSWORD</code> 修改，否则服务暴露在公网时任何人都能进入。</span>
+  </div>
+
+  <!-- ==================== 监控页 ==================== -->
+  <section id="view-monitor">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">监控面板</h1>
+        <p class="page-sub" id="monitor-sub">正在加载…</p>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">↻ 刷新</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat" data-kind="total">
+        <div class="stat-value" id="stat-total">–</div>
+        <div class="stat-label">房间总数</div>
+      </div>
+      <div class="stat" data-kind="live">
+        <div class="stat-value" id="stat-live">–</div>
+        <div class="stat-label">在播</div>
+      </div>
+      <div class="stat" data-kind="offline">
+        <div class="stat-value" id="stat-offline">–</div>
+        <div class="stat-label">离线</div>
+      </div>
+      <div class="stat" data-kind="notice">
+        <div class="stat-value" id="stat-notices">–</div>
+        <div class="stat-label">今日通知</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="chips" id="platform-filter">
+        <button class="chip active" data-pf="all" type="button">全部平台</button>
+        <button class="chip" data-pf="bilibili" type="button">B站</button>
+        <button class="chip" data-pf="douyin" type="button">抖音</button>
+        <button class="chip" data-pf="huya" type="button">虎牙</button>
+        <button class="chip" data-pf="douyu" type="button">斗鱼</button>
+      </div>
+      <div class="chips" id="state-filter">
+        <button class="chip active" data-state="all" type="button">全部状态</button>
+        <button class="chip" data-state="live" type="button">在播</button>
+        <button class="chip" data-state="offline" type="button">离线</button>
+        <button class="chip" data-state="error" type="button">异常</button>
+      </div>
+      <div class="spacer"></div>
+    </div>
+
+    <div class="grid" id="room-grid">
+      <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+    </div>
+  </section>
+
+  <!-- ==================== 设置页 ==================== -->
+  <section id="view-settings" hidden>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">设置</h1>
+        <p class="page-sub">房间管理、通知渠道与轮询配置</p>
+      </div>
+    </div>
+
+    <!-- 房间管理 -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">房间管理</h2>
+          <p class="panel-desc">新增时填平台和房间号（可直接粘贴直播间链接）</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="add-room-btn" type="button">+ 新增房间</button>
+      </div>
+      <div class="panel-body flush">
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>平台</th><th>房间号</th><th>别名</th><th>主播 / 标题</th>
+                <th>状态</th><th>启用</th><th style="text-align:right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="rooms-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-grid">
+      <!-- 轮询设置 -->
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">轮询设置</h2>
+            <p class="panel-desc">每个房间独立定时器，间隔带 ±10% 随机抖动</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <label class="field">
+            <span class="field-label">轮询间隔（秒，30 ~ 600）</span>
+            <input class="input" id="poll-interval" type="number" min="30" max="600" step="10" value="60">
+            <span class="field-hint">60 秒适合房间较多时；房间少可以设 30 秒。所有房间会在该值附近随机分散。</span>
+          </label>
+          <button class="btn btn-primary btn-sm" id="save-poll-btn" type="button">保存轮询设置</button>
+        </div>
+      </div>
+
+      <!-- 回调与 openid -->
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">获取 QQ openid</h2>
+            <p class="panel-desc">先给机器人发一条消息，这里会自动出现 openid</p>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="reload-msgs-btn" type="button">↻ 刷新</button>
+        </div>
+        <div class="panel-body">
+          <p class="field-hint" style="margin-top:0">
+            把下方回调地址填到 QQ 开放平台的「回调配置」中，然后让用户私聊机器人发一条消息，
+            这里会显示对应的 openid，点「用作接收目标」即可。
+          </p>
+          <pre class="code" id="callback-url">—</pre>
+          <div id="recent-msgs" style="margin-top:12px"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通知设置 -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">通知设置</h2>
+          <p class="panel-desc">QQ 官方机器人（OpenAPI v2）+ 通用 Webhook</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="save-notify-btn" type="button">保存通知设置</button>
+      </div>
+      <div class="panel-body">
+        <div class="form-row">
+          <label class="field">
+            <span class="field-label">QQ 机器人 AppID</span>
+            <input class="input" id="qq-app-id" type="text" placeholder="从 q.qq.com 获取" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">AppSecret</span>
+            <input class="input" id="qq-app-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
+            <span class="field-hint" id="qq-app-secret-hint">未配置</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <span class="field-label">QQ 接收目标</span>
+          <div id="qq-targets"></div>
+          <button class="btn btn-ghost btn-sm" id="add-target-btn" type="button" style="align-self:flex-start">+ 添加接收目标</button>
+          <span class="field-hint">user = 私聊 openid；group = 群 openid。openid 可通过上方的「获取 QQ openid」拿到。</span>
+        </div>
+
+        <div class="form-row" style="margin-top:4px">
+          <label class="field">
+            <span class="field-label">通用 Webhook URL（可选）</span>
+            <input class="input" id="webhook-url" type="url" placeholder="https://example.com/hook" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Webhook 校验密钥（可选）</span>
+            <input class="input" id="webhook-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
+            <span class="field-hint" id="webhook-secret-hint">未配置</span>
+          </label>
+        </div>
+
+        <div class="form-row" style="align-items:center; margin-bottom:14px">
+          <label class="checkbox"><input type="checkbox" id="notify-offline" checked> 下播也通知</label>
+          <label class="checkbox"><input type="checkbox" id="qq-sandbox"> QQ 沙箱环境</label>
+        </div>
+
+        <div style="display:flex; gap:9px; flex-wrap:wrap">
+          <button class="btn btn-ghost" id="test-notify-btn" type="button">发送测试通知</button>
+        </div>
+        <div id="test-result" style="margin-top:14px"></div>
+      </div>
+    </div>
+
+    <!-- 通知历史 -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">通知历史</h2>
+          <p class="panel-desc">最近 100 条</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="reload-events-btn" type="button">↻ 刷新</button>
+      </div>
+      <div class="panel-body flush">
+        <div class="event-list" id="event-list"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 新增房间弹窗 -->
+<div class="modal-backdrop" id="room-modal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <span class="modal-title" id="room-modal-title">新增房间</span>
+      <button class="btn-link" id="room-modal-close" type="button">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">平台</span>
+        <select class="select" id="new-platform">
+          <option value="bilibili">B站</option>
+          <option value="douyin">抖音</option>
+          <option value="huya">虎牙</option>
+          <option value="douyu">斗鱼</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">房间号</span>
+        <input class="input" id="new-room-id" type="text" placeholder="例如 1883358196 / 768392702185" autocomplete="off">
+        <span class="field-hint">可直接粘贴直播间完整链接，系统会自动提取数字房间号</span>
+      </label>
+      <label class="field">
+        <span class="field-label">别名（可选）</span>
+        <input class="input" id="new-alias" type="text" placeholder="例如「老王直播间」" autocomplete="off">
+      </label>
+      <p class="form-error" id="room-modal-error" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="room-modal-cancel" type="button">取消</button>
+      <button class="btn btn-primary" id="room-modal-submit" type="button">添加并检测</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

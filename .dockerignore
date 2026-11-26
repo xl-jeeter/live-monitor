@@ -1,0 +1,23 @@
+# 数据目录不进入构建上下文（避免把数据库打进镜像）
+data/
+*.db
+*.db-wal
+*.db-shm
+
+.env
+.git/
+.gitignore
+
+README.md
+docs/
+
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# 构建产物
+/live-monitor
+/bin/
+
+coverage.out

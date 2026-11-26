@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>登录 · 直播监控</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand">
+      <span class="brand-dot"></span>
+      <h1>直播监控</h1>
+    </div>
+    <p class="login-sub">B站 · 抖音 · 虎牙 · 斗鱼 开播提醒</p>
+
+    <form id="login-form" autocomplete="on">
+      <label class="field">
+        <span class="field-label">管理员密码</span>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+               placeholder="请输入 ADMIN_PASSWORD" required autofocus>
+      </label>
+      <p id="login-error" class="form-error" hidden></p>
+      <button id="login-btn" class="btn btn-primary btn-block" type="submit">登录</button>
+    </form>
+
+    <p id="default-pwd-tip" class="login-tip" hidden>
+      当前仍在使用默认密码 <code>admin123</code>，请登录后通过环境变量
+      <code>ADMIN_PASSWORD</code> 修改。
+    </p>
+  </div>
+  <p class="login-foot">数据存储于本地 SQLite，无任何外部依赖</p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // 主题：与监控页保持一致
+  try {
+    var t = localStorage.getItem('lm-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+
+  var form = document.getElementById('login-form');
+  var pwd = document.getElementById('password');
+  var btn = document.getElementById('login-btn');
+  var errEl = document.getElementById('login-error');
+
+  // 读取公开配置：是否仍使用默认密码
+  fetch('/api/auth/config', { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (cfg) {
+      if (cfg && cfg.defaultPassword) {
+        document.getElementById('default-pwd-tip').hidden = false;
+      }
+    })
+    .catch(function () {});
+
+  function showError(msg) {
+    errEl.textContent = msg;
+    errEl.hidden = false;
+  }
+
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    errEl.hidden = true;
+    var password = pwd.value;
+    if (!password) { showError('请输入密码'); return; }
+
+    btn.disabled = true;
+    btn.textContent = '登录中…';
+
+    fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: password })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        return { ok: r.ok, status: r.status, body: body };
+      });
+    }).then(function (res) {
+      if (res.ok && res.body.ok) {
+        // 登录成功：保留原目标路径（如果是 /login 则回首页）
+        var next = '/';
+        try {
+          var q = new URLSearchParams(location.search);
+          var n = q.get('next');
+          if (n && n.charAt(0) === '/' && n !== '/login') next = n;
+        } catch (e) {}
+        location.replace(next);
+        return;
+      }
+      showError(res.body.error || ('登录失败（HTTP ' + res.status + '）'));
+      btn.disabled = false;
+      btn.textContent = '登录';
+      pwd.select();
+    }).catch(function (e) {
+      showError('网络错误：' + e.message);
+      btn.disabled = false;
+      btn.textContent = '登录';
+    });
+  });
+})();
+</script>
+</body>
+</html>
