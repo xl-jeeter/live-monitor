@@ -20,3 +20,6 @@
 
 # 测试临时文件
 /coverage.out
+
+# 本地测试用的数据目录（含 SQLite，不要提交）
+/testdata/
