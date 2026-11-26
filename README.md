@@ -36,7 +36,28 @@
 
 ## 快速开始
 
-### 方式一：Docker（推荐）
+### 方式零：用现成镜像（最快）
+
+已发布到 Docker Hub：`xilianghe/live-monitor`
+
+```bash
+mkdir -p data && sudo chown $(id -u):$(id -g) data
+
+docker run -d --name live-monitor \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v "$PWD/data:/data" \
+  -e ADMIN_PASSWORD='换成你的强密码' \
+  -e TZ=Asia/Shanghai \
+  xilianghe/live-monitor:latest
+```
+
+打开 `http://<服务器IP>:8080` 即可。
+
+> ⚠️ 宿主机 `./data` 必须先创建且属主与容器内用户一致（默认 uid 1000），
+> 否则 SQLite 会报 `unable to open database file`。详见下方「容器起不来」。
+
+### 方式一：从源码构建（Docker）
 
 ```bash
 git clone <本仓库> live-monitor && cd live-monitor
