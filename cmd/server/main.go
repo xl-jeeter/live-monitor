@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"live-monitor/internal/clawbot"
 	"live-monitor/internal/config"
 	"live-monitor/internal/monitor"
 	"live-monitor/internal/notify"
@@ -20,7 +21,7 @@ import (
 )
 
 // version 版本号（构建时可通过 -ldflags 覆盖）
-var version = "1.0.0"
+var version = config.Version
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
@@ -49,6 +50,8 @@ func main() {
 		log.Fatalf("读取设置失败: %v", err)
 	}
 	sender := notify.NewMultiSender(notify.ConfigFromSettings(settings, cfg.QQAPIBase))
+	// 微信渠道需要 store（账号 / 联系人 / context_token），在这里注入
+	sender.SetClawbotNotifier(notify.NewClawbotNotifier(st, nil))
 	log.Printf("通知渠道: %s", sender.Describe())
 
 	// ---- 监控调度 ----
@@ -84,6 +87,12 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// ---- 微信 ClawBot（扫码登录 + 联系人长轮询）----
+	// 放在 ctx 创建之后：长轮询会跟随 ctx 一起退出
+	clawMgr := clawbot.NewManager(st, cfg.DBPath)
+	clawMgr.Start(ctx)
+	srv.SetClawbotManager(clawMgr)
+
 	if err := mon.Start(ctx); err != nil {
 		log.Fatalf("启动监控调度失败: %v", err)
 	}
@@ -91,16 +100,20 @@ func main() {
 
 	// 设置页保存后立即热重载通知器与轮询间隔
 	srv.SetSender(sender)
-	srv.SetOnSettingsSaved(func() {
+	reload := func(why string) error {
 		s2, err := st.GetSettings()
 		if err != nil {
 			log.Printf("重新读取设置失败: %v", err)
-			return
+			return err
 		}
 		sender.Update(notify.ConfigFromSettings(s2, cfg.QQAPIBase))
 		mon.SetInterval(s2.PollInterval)
-		log.Printf("设置已重载: %s，轮询 %d 秒", sender.Describe(), mon.Interval())
-	})
+		log.Printf("设置已重载（%s）: %s，轮询 %d 秒", why, sender.Describe(), mon.Interval())
+		return nil
+	}
+	srv.SetOnSettingsSaved(func() { _ = reload("设置页保存") })
+	// 微信登录状态 / 推送目标变化不走设置页，单独触发一次重载
+	srv.SetNotifierReload(func() error { return reload("微信 ClawBot 变更") })
 
 	go watchSettings(ctx, st, sender, mon, cfg.QQAPIBase)
 
@@ -130,6 +143,7 @@ func main() {
 	defer shutdownCancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 
+	clawMgr.StopMonitor()
 	mon.Stop()
 	cancel()
 	log.Printf("已退出")

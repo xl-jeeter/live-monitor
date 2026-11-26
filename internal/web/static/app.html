@@ -37,7 +37,13 @@
         <h1 class="page-title">监控面板</h1>
         <p class="page-sub" id="monitor-sub">正在加载…</p>
       </div>
-      <button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">↻ 刷新</button>
+      <div class="page-head-actions">
+        <!-- 当前生效的通知渠道标识（右上角小标签） -->
+        <span class="channel-badge" id="channel-badge" title="当前生效的通知渠道">
+          <span class="channel-badge-dot"></span><span id="channel-badge-text">通知渠道加载中…</span>
+        </span>
+        <button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">↻ 刷新</button>
+      </div>
     </div>
 
     <div class="stats">
@@ -153,6 +159,104 @@
       </div>
     </div>
 
+    <!-- 通知渠道（全局勾选，放在通知设置最上面） -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">通知渠道</h2>
+          <p class="panel-desc">勾选后才会往该渠道推送，可多选；默认使用微信 ClawBot</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="save-channels-btn" type="button">保存渠道选择</button>
+      </div>
+      <div class="panel-body">
+        <div class="channel-picker">
+          <label class="channel-option" data-channel="wechat">
+            <input type="checkbox" id="ch-wechat" checked>
+            <span class="channel-option-main">
+              <span class="channel-option-name">微信 ClawBot <span class="badge badge-info">推荐</span></span>
+              <span class="channel-option-desc">iLink Bot，扫码绑定后在微信里直接收推送；纯文本、无 Markdown</span>
+            </span>
+          </label>
+          <label class="channel-option" data-channel="qq">
+            <input type="checkbox" id="ch-qq">
+            <span class="channel-option-main">
+              <span class="channel-option-name">QQ 机器人</span>
+              <span class="channel-option-desc">官方 OpenAPI v2，需要 AppID/AppSecret 与 openid，配置较繁琐</span>
+            </span>
+          </label>
+          <label class="channel-option" data-channel="webhook">
+            <input type="checkbox" id="ch-webhook">
+            <span class="channel-option-main">
+              <span class="channel-option-name">通用 Webhook</span>
+              <span class="channel-option-desc">POST 一段 JSON 到任意地址，方便接入自建服务</span>
+            </span>
+          </label>
+        </div>
+        <p class="field-hint" style="margin-top:10px">
+          这里的勾选决定「往哪些渠道发」，各渠道自身的账号/目标配置在下方对应卡片里。
+        </p>
+      </div>
+    </div>
+
+    <!-- 微信 ClawBot（首选渠道） -->
+    <div class="panel panel-highlight">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">微信 ClawBot</h2>
+          <p class="panel-desc">扫码绑定后，开播/下播提醒直接发到微信会话里</p>
+        </div>
+        <span class="badge badge-neutral" id="clawbot-state-badge">未绑定</span>
+      </div>
+      <div class="panel-body">
+        <!-- 未绑定：扫码入口 -->
+        <div id="clawbot-logged-out">
+          <p class="field-hint" style="margin-top:0">
+            微信「设置 → 插件 → ClawBot」需要 <strong>8.0.70 及以上</strong>版本。
+            每个微信号只能创建 1 个 Bot，且与该微信号 1:1 绑定——换微信号要重新扫码，
+            旧绑定会失效。
+          </p>
+          <button class="btn btn-primary" id="clawbot-login-btn" type="button">微信扫码绑定</button>
+          <p class="field-hint" style="margin-top:10px">
+            没有浏览器？可在服务器上执行 <code>./live-monitor-clawbot-login</code> 用终端扫码。
+          </p>
+        </div>
+
+        <!-- 已绑定：账号信息 + 状态 + 联系人 + 目标 -->
+        <div id="clawbot-logged-in" hidden>
+          <div class="kv">
+            <div class="kv-item"><span class="kv-key">账号</span><span class="kv-val mono" id="clawbot-account">—</span></div>
+            <div class="kv-item"><span class="kv-key">服务地址</span><span class="kv-val mono" id="clawbot-base-url">—</span></div>
+            <div class="kv-item"><span class="kv-key">消息监听</span><span class="kv-val" id="clawbot-monitor">—</span></div>
+            <div class="kv-item"><span class="kv-key">凭据</span><span class="kv-val" id="clawbot-token-state">—</span></div>
+          </div>
+          <div class="banner banner-info" id="clawbot-nextstep">
+            <span>👉</span>
+            <span>已绑定完成。现在到微信里进入 <strong>设置 → 插件 → ClawBot</strong>，找到这个 Bot，
+              给它发一条消息，下面的「最近联系人」里就会出现该会话；点「加为推送目标」即可接收通知。</span>
+          </div>
+
+          <div class="clawbot-section">
+            <div class="clawbot-section-head">
+              <span class="field-label">最近联系人</span>
+              <button class="btn btn-ghost btn-sm" id="clawbot-reload-contacts" type="button">↻ 刷新</button>
+            </div>
+            <div id="clawbot-contacts"></div>
+          </div>
+
+          <div class="clawbot-section">
+            <span class="field-label">推送目标</span>
+            <div id="clawbot-targets"></div>
+          </div>
+
+          <div class="clawbot-actions">
+            <button class="btn btn-ghost btn-sm" id="clawbot-test-btn" type="button">发送测试通知（微信）</button>
+            <button class="btn btn-danger btn-sm" id="clawbot-logout-btn" type="button">解绑微信</button>
+          </div>
+          <div id="clawbot-test-result" style="margin-top:12px"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- 通知设置 -->
     <div class="panel">
       <div class="panel-head">
@@ -163,44 +267,54 @@
         <button class="btn btn-primary btn-sm" id="save-notify-btn" type="button">保存通知设置</button>
       </div>
       <div class="panel-body">
-        <div class="form-row">
-          <label class="field">
-            <span class="field-label">QQ 机器人 AppID</span>
-            <input class="input" id="qq-app-id" type="text" placeholder="从 q.qq.com 获取" autocomplete="off">
-          </label>
-          <label class="field">
-            <span class="field-label">AppSecret</span>
-            <input class="input" id="qq-app-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
-            <span class="field-hint" id="qq-app-secret-hint">未配置</span>
-          </label>
-        </div>
-
-        <div class="field">
-          <span class="field-label">QQ 接收目标</span>
-          <div id="qq-targets"></div>
-          <button class="btn btn-ghost btn-sm" id="add-target-btn" type="button" style="align-self:flex-start">+ 添加接收目标</button>
-          <span class="field-hint">user = 私聊 openid；group = 群 openid。openid 可通过上方的「获取 QQ openid」拿到。</span>
-        </div>
-
-        <div class="form-row" style="margin-top:4px">
-          <label class="field">
-            <span class="field-label">通用 Webhook URL（可选）</span>
-            <input class="input" id="webhook-url" type="url" placeholder="https://example.com/hook" autocomplete="off">
-          </label>
-          <label class="field">
-            <span class="field-label">Webhook 校验密钥（可选）</span>
-            <input class="input" id="webhook-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
-            <span class="field-hint" id="webhook-secret-hint">未配置</span>
-          </label>
-        </div>
-
-        <div class="form-row" style="align-items:center; margin-bottom:14px">
+        <div class="form-row" style="align-items:center; margin-bottom:6px">
           <label class="checkbox"><input type="checkbox" id="notify-offline" checked> 下播也通知</label>
           <label class="checkbox"><input type="checkbox" id="qq-sandbox"> QQ 沙箱环境</label>
         </div>
 
-        <div style="display:flex; gap:9px; flex-wrap:wrap">
-          <button class="btn btn-ghost" id="test-notify-btn" type="button">发送测试通知</button>
+        <details class="collapsible">
+          <summary>QQ 机器人配置（可选，点开填写）</summary>
+          <div class="collapsible-body">
+            <div class="form-row">
+              <label class="field">
+                <span class="field-label">QQ 机器人 AppID</span>
+                <input class="input" id="qq-app-id" type="text" placeholder="从 q.qq.com 获取" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">AppSecret</span>
+                <input class="input" id="qq-app-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
+                <span class="field-hint" id="qq-app-secret-hint">未配置</span>
+              </label>
+            </div>
+
+            <div class="field">
+              <span class="field-label">QQ 接收目标</span>
+              <div id="qq-targets"></div>
+              <button class="btn btn-ghost btn-sm" id="add-target-btn" type="button" style="align-self:flex-start">+ 添加接收目标</button>
+              <span class="field-hint">user = 私聊 openid；group = 群 openid。openid 可通过上方的「获取 QQ openid」拿到。</span>
+            </div>
+          </div>
+        </details>
+
+        <details class="collapsible">
+          <summary>通用 Webhook 配置（可选，点开填写）</summary>
+          <div class="collapsible-body">
+            <div class="form-row">
+              <label class="field">
+                <span class="field-label">Webhook URL</span>
+                <input class="input" id="webhook-url" type="url" placeholder="https://example.com/hook" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">Webhook 校验密钥（可选）</span>
+                <input class="input" id="webhook-secret" type="password" placeholder="留空表示不修改" autocomplete="new-password">
+                <span class="field-hint" id="webhook-secret-hint">未配置</span>
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <div style="display:flex; gap:9px; flex-wrap:wrap; margin-top:14px">
+          <button class="btn btn-ghost" id="test-notify-btn" type="button">发送测试通知（全部已勾选渠道）</button>
         </div>
         <div id="test-result" style="margin-top:14px"></div>
       </div>
@@ -253,6 +367,42 @@
     <div class="modal-foot">
       <button class="btn btn-ghost" id="room-modal-cancel" type="button">取消</button>
       <button class="btn btn-primary" id="room-modal-submit" type="button">添加并检测</button>
+    </div>
+  </div>
+</div>
+
+<!-- 微信扫码登录弹窗 -->
+<div class="modal-backdrop" id="clawbot-modal" hidden>
+  <div class="modal modal-narrow">
+    <div class="modal-head">
+      <span class="modal-title">微信扫码绑定 ClawBot</span>
+      <button class="btn-link" id="clawbot-modal-close" type="button">✕</button>
+    </div>
+    <div class="modal-body">
+      <ol class="steps">
+        <li>打开手机微信（<strong>8.0.70+</strong>）</li>
+        <li>进入 <strong>设置 → 插件 → ClawBot</strong></li>
+        <li>用 ClawBot 扫下面的二维码，并在手机上确认</li>
+      </ol>
+
+      <div class="qr-wrap">
+        <img id="clawbot-qr" class="qr-img" alt="微信登录二维码" hidden>
+        <div id="clawbot-qr-placeholder" class="qr-placeholder">
+          <span class="spinner"></span> 正在获取二维码…
+        </div>
+      </div>
+
+      <p class="qr-status" id="clawbot-qr-status">等待扫码…</p>
+      <p class="field-hint" style="text-align:center" id="clawbot-qr-countdown"></p>
+      <p class="form-error" id="clawbot-qr-error" hidden></p>
+
+      <p class="field-hint">
+        ⚠️ 每个微信号只能创建 1 个 Bot，并与该微信号 1:1 绑定；重新扫码会覆盖旧绑定。
+      </p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="clawbot-qr-refresh" type="button">刷新二维码</button>
+      <button class="btn btn-ghost" id="clawbot-modal-cancel" type="button">关闭</button>
     </div>
   </div>
 </div>

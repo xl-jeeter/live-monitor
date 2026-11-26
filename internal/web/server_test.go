@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"live-monitor/internal/clawbot"
 	"live-monitor/internal/monitor"
 	"live-monitor/internal/notify"
 	"live-monitor/internal/platform"
@@ -71,6 +72,9 @@ func newTestEnv(t *testing.T) *testEnv {
 		DefaultPassword: false,
 		Version:         "test",
 	})
+	// 微信 ClawBot 管理器：不调用 Start（测试里不需要后台长轮询），
+	// 只提供扫码会话管理与数据库操作，接口行为与生产一致。
+	srv.SetClawbotManager(clawbot.NewManager(st, filepath.Join(t.TempDir(), "web-test.db")))
 
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -554,8 +558,15 @@ func TestTestNotifyEndpoint(t *testing.T) {
 	if qq.sent != 1 || wh.sent != 1 {
 		t.Errorf("两个渠道都应被调用，实际 qq=%d webhook=%d", qq.sent, wh.sent)
 	}
-	// 验收点：必须返回平台真实响应
-	if len(out.Channels) != 2 || out.Channels[0].Results[0].Response != `{"id":"MSGID123"}` {
+	// 验收点：必须返回平台真实响应。
+	// 1.1.0 起响应里多了微信渠道（未注入时 Enabled=false），按渠道名定位而不是下标。
+	var qqResp string
+	for _, ch := range out.Channels {
+		if ch.Channel == "qq" && len(ch.Results) > 0 {
+			qqResp = ch.Results[0].Response
+		}
+	}
+	if qqResp != `{"id":"MSGID123"}` {
 		t.Errorf("应返回平台原始响应: %+v", out.Channels)
 	}
 

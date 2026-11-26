@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"live-monitor/internal/clawbot"
 	"live-monitor/internal/monitor"
 	"live-monitor/internal/notify"
 	"live-monitor/internal/platform"
@@ -35,6 +36,7 @@ type Config struct {
 
 // NotifySet 当前生效的通知器集合
 type NotifySet struct {
+	Wechat  notify.Notifier
 	QQ      notify.Notifier
 	Webhook notify.Notifier
 }
@@ -49,13 +51,20 @@ type Server struct {
 	// qqClient / webhookClient 可注入以便测试
 	qqBase string
 
+	// clawbot 微信 ClawBot 管理器（扫码登录 + 后台长轮询），main 里注入
+	clawbot *clawbot.Manager
+
 	// notifierFactory 允许测试注入假通知器
 	notifierFactory func(*store.Settings) NotifySet
 	// sender 生产环境的动态多渠道发送器（复用它以保留 QQ token 缓存）
 	sender notify.Sender
 	// onSettingsSaved 设置保存后的回调（main 里注册，用于热重载通知器）
 	onSettingsSaved func()
-	now             func() time.Time
+	// notifierReload 通知器热重载回调。
+	// 微信侧「登录/退出/增删推送目标」不经过设置页保存，需要单独触发一次重载，
+	// 否则 Enabled() 判断会停留在旧状态。
+	notifierReload func() error
+	now            func() time.Time
 }
 
 // NewServer 创建 HTTP 服务
@@ -87,6 +96,17 @@ func (s *Server) SetSender(sender notify.Sender) { s.sender = sender }
 // SetOnSettingsSaved 注册设置保存后的回调
 func (s *Server) SetOnSettingsSaved(fn func()) { s.onSettingsSaved = fn }
 
+// SetNotifierReload 注册通知器热重载回调（微信登录状态变化后调用）
+func (s *Server) SetNotifierReload(fn func() error) { s.notifierReload = fn }
+
+// reloadNotifier 触发热重载；未注册时静默返回
+func (s *Server) reloadNotifier() error {
+	if s.notifierReload == nil {
+		return nil
+	}
+	return s.notifierReload()
+}
+
 // defaultNotifierFactory 按设置构造真实通知器
 func (s *Server) defaultNotifierFactory(cfg *store.Settings) NotifySet {
 	var set NotifySet
@@ -107,6 +127,9 @@ func (s *Server) defaultNotifierFactory(cfg *store.Settings) NotifySet {
 		URL:    cfg.WebhookURL,
 		Secret: cfg.WebhookSecret,
 	}, nil)
+
+	// 微信渠道依赖 store 里的账号与联系人，直接复用同一个 Store
+	set.Wechat = notify.NewClawbotNotifier(s.store, nil)
 	return set
 }
 
@@ -146,6 +169,16 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/status", s.auth(s.handleStatus))
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
+
+	// 微信 ClawBot（全部需要登录：这些接口能触发扫码登录与推送目标变更）
+	mux.HandleFunc("POST /api/clawbot/login/start", s.auth(s.handleClawbotLoginStart))
+	mux.HandleFunc("GET /api/clawbot/login/poll", s.auth(s.handleClawbotLoginPoll))
+	mux.HandleFunc("POST /api/clawbot/logout", s.auth(s.handleClawbotLogout))
+	mux.HandleFunc("GET /api/clawbot/status", s.auth(s.handleClawbotStatus))
+	mux.HandleFunc("GET /api/clawbot/contacts", s.auth(s.handleClawbotContacts))
+	mux.HandleFunc("POST /api/clawbot/targets", s.auth(s.handleClawbotAddTarget))
+	mux.HandleFunc("PUT /api/clawbot/targets/{id}", s.auth(s.handleClawbotSetTargetEnabled))
+	mux.HandleFunc("DELETE /api/clawbot/targets/{id}", s.auth(s.handleClawbotDeleteTarget))
 
 	// SSE：EventSource 无法自定义 header，所以用 cookie 鉴权；token 也支持 query 参数兜底
 	mux.HandleFunc("GET /api/stream", s.authSSE(s.handleStream))
@@ -472,7 +505,11 @@ func (s *Server) roomOrNil(room *store.Room) any {
 
 // settingsView 返回给前端的设置（secret 只返回 hasSecret）
 type settingsView struct {
-	PollInterval     int              `json:"poll_interval"`
+	PollInterval int `json:"poll_interval"`
+	// NotifyChannel 原始字符串（逗号分隔），前端用来回填勾选框
+	NotifyChannel string `json:"notify_channel"`
+	// NotifyChannels 规范化后的数组，前端直接用（不必自己 split）
+	NotifyChannels   []string         `json:"notify_channels"`
 	QQAppID          string           `json:"qq_app_id"`
 	QQAppSecret      string           `json:"qq_app_secret"` // 永远为空
 	QQHasSecret      bool             `json:"qq_has_secret"`
@@ -490,8 +527,11 @@ func toSettingsView(st *store.Settings) settingsView {
 	if targets == nil {
 		targets = []store.QQTarget{}
 	}
+	channels := st.Channels()
 	return settingsView{
 		PollInterval:     st.PollInterval,
+		NotifyChannel:    strings.Join(channels, ","),
+		NotifyChannels:   channels,
 		QQAppID:          st.QQAppID,
 		QQHasSecret:      st.QQAppSecret != "",
 		QQSandbox:        st.QQSandbox,
@@ -521,7 +561,11 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 
 	// 用指针区分「字段未传」与「传了空字符串」
 	var req struct {
-		PollInterval    *int              `json:"poll_interval"`
+		PollInterval *int `json:"poll_interval"`
+		// NotifyChannel 支持两种写法：逗号分隔字符串，或 channels 数组；
+		// 数组优先，方便前端直接提交勾选框状态。
+		NotifyChannel   *string           `json:"notify_channel"`
+		NotifyChannels  *[]string         `json:"notify_channels"`
 		QQAppID         *string           `json:"qq_app_id"`
 		QQAppSecret     *string           `json:"qq_app_secret"`
 		QQSandbox       *bool             `json:"qq_sandbox"`
@@ -543,6 +587,23 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cur.PollInterval = v
+	}
+	if req.NotifyChannels != nil {
+		// 前端把三个勾选框都取消时传空数组：这属于误操作（等于不推送），
+		// 明确报错而不是静默回退，避免用户以为自己配好了。
+		if len(*req.NotifyChannels) == 0 {
+			writeError(w, http.StatusBadRequest,
+				"至少要勾选一个通知渠道（推荐微信 ClawBot）")
+			return
+		}
+		cur.NotifyChannel = store.FormatNotifyChannels(*req.NotifyChannels)
+	} else if req.NotifyChannel != nil {
+		if strings.TrimSpace(*req.NotifyChannel) == "" {
+			writeError(w, http.StatusBadRequest,
+				"至少要勾选一个通知渠道（推荐微信 ClawBot）")
+			return
+		}
+		cur.NotifyChannel = store.FormatNotifyChannels([]string{*req.NotifyChannel})
 	}
 	if req.QQAppID != nil {
 		cur.QQAppID = strings.TrimSpace(*req.QQAppID)
@@ -596,7 +657,8 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 // handleTestNotify 发送测试通知，返回平台真实响应
 func (s *Server) handleTestNotify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Channel string `json:"channel"` // qq / webhook / all（默认 all）
+		// Channel 取值：wechat / qq / webhook / all（默认 all）
+		Channel string `json:"channel"`
 	}
 	_ = decodeJSON(r, &req)
 	if req.Channel == "" {
@@ -621,11 +683,19 @@ func (s *Server) handleTestNotify(w http.ResponseWriter, r *http.Request) {
 	}
 	var out []channelResult
 
+	// 渠道未配置时的中文提示，比「未配置」更有指导性
+	notConfiguredHint := func(name string) string {
+		if name == store.ChannelWechat {
+			return "微信 ClawBot 尚未登录，或还没有启用的推送目标"
+		}
+		return "未配置"
+	}
+
 	send := func(name string, n notify.Notifier) {
 		cr := channelResult{Channel: name}
 		if n == nil || !n.Enabled() {
 			cr.Enabled = false
-			cr.Error = "未配置"
+			cr.Error = notConfiguredHint(name)
 			out = append(out, cr)
 			return
 		}
@@ -651,36 +721,47 @@ func (s *Server) handleTestNotify(w http.ResponseWriter, r *http.Request) {
 
 	if s.sender != nil {
 		// 生产环境：走动态发送器，避免重建 QQ 客户端导致 token 反复刷新
-		results := s.sender.Send(ctx, msg)
+		// 指定渠道时临时只发该渠道：动态发送器按设置里的勾选过滤，
+		// 所以这里直接调到具体通知器，才能「只测某一个渠道」。
 		if req.Channel != "all" {
-			filtered := make([]notify.Result, 0, len(results))
-			for _, r := range results {
-				if r.Channel == req.Channel {
-					filtered = append(filtered, r)
-				}
+			set := s.notifierFactory(st)
+			switch req.Channel {
+			case store.ChannelWechat:
+				send(store.ChannelWechat, set.Wechat)
+			case store.ChannelQQ:
+				send(store.ChannelQQ, set.QQ)
+			case store.ChannelWebhook:
+				send(store.ChannelWebhook, set.Webhook)
+			default:
+				writeError(w, http.StatusBadRequest, "未知的通知渠道: "+req.Channel)
+				return
 			}
-			results = filtered
-		}
-		cr := channelResult{Channel: req.Channel, Enabled: true, Results: results}
-		if len(results) == 0 {
-			cr.Enabled = false
-			cr.Error = "没有可用的通知渠道（请先保存 QQ 或 Webhook 配置）"
-		}
-		out = append(out, cr)
-		for _, res := range results {
-			_ = s.store.AddEvent(&store.Event{
-				Type: "test", Channel: res.Channel, Target: res.Target,
-				Success: res.Success, Error: res.Error,
-				Content: notify.BuildMarkdown(msg), Response: res.Response, Attempts: res.Attempts,
-			})
+		} else {
+			results := s.sender.Send(ctx, msg)
+			cr := channelResult{Channel: req.Channel, Enabled: true, Results: results}
+			if len(results) == 0 {
+				cr.Enabled = false
+				cr.Error = "没有可用的通知渠道（检查通知渠道勾选与微信/QQ/Webhook 配置）"
+			}
+			out = append(out, cr)
+			for _, res := range results {
+				_ = s.store.AddEvent(&store.Event{
+					Type: "test", Channel: res.Channel, Target: res.Target,
+					Success: res.Success, Error: res.Error,
+					Content: notify.BuildMarkdown(msg), Response: res.Response, Attempts: res.Attempts,
+				})
+			}
 		}
 	} else {
 		set := s.notifierFactory(st)
-		if req.Channel == "qq" || req.Channel == "all" {
-			send("qq", set.QQ)
+		if req.Channel == store.ChannelWechat || req.Channel == "all" {
+			send(store.ChannelWechat, set.Wechat)
 		}
-		if req.Channel == "webhook" || req.Channel == "all" {
-			send("webhook", set.Webhook)
+		if req.Channel == store.ChannelQQ || req.Channel == "all" {
+			send(store.ChannelQQ, set.QQ)
+		}
+		if req.Channel == store.ChannelWebhook || req.Channel == "all" {
+			send(store.ChannelWebhook, set.Webhook)
 		}
 	}
 

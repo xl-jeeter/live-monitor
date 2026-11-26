@@ -1,6 +1,6 @@
 # 直播监控（Live Monitor）
 
-监控 **B站 / 抖音 / 虎牙 / 斗鱼** 的直播状态，主播一开播就通过 **QQ 官方机器人**（或通用 Webhook）推送提醒。单二进制 + SQLite，Docker 一键部署，无任何前端构建步骤与境外依赖。
+监控 **B站 / 抖音 / 虎牙 / 斗鱼** 的直播状态，主播一开播就通过 **微信 ClawBot**（扫码绑定，默认渠道）推送提醒，也可选 QQ 官方机器人或通用 Webhook。单二进制 + SQLite，Docker 一键部署，无任何前端构建步骤与境外依赖。
 
 ```
 ┌──────────────┐   轮询(60s ±10%)   ┌───────────────────────────────────────┐
@@ -9,7 +9,8 @@
 │ 虎牙/斗鱼     │ ────────────────→ │ 状态机：unknown → live → offline       │
 └──────────────┘   Status{…}       │   防抖：连续 2 次一致才确认             │
                                    │   ↓ 仅状态跳变时                       │
-                                   │ 通知器 → QQ Bot / Webhook（失败重试3次）│
+                                   │ 通知器 → 微信 ClawBot / QQ / Webhook    │
+                                   │          （失败重试 3 次）              │
                                    │   ↓                                   │
                                    │ SQLite（房间/设置/通知历史）            │
                                    └───────────────┬───────────────────────┘
@@ -26,7 +27,8 @@
 - [快速开始](#快速开始)
 - [架构说明](#架构说明)
 - [真机验证结果](#真机验证结果)
-- [配置 QQ 机器人](#配置-qq-机器人)
+- [配置微信 ClawBot（推荐）](#配置微信-clawbot推荐)
+- [配置 QQ 机器人（可选）](#配置-qq-机器人可选)
 - [HTTP 接口](#http-接口)
 - [开发与测试](#开发与测试)
 - [平台接口备忘](#平台接口备忘)
@@ -71,7 +73,7 @@ docker compose up -d --build
 
 # 3. 验收：应返回 JSON
 curl localhost:8080/api/auth/config
-# {"defaultPassword":false,"version":"1.0.0"}
+# {"defaultPassword":false,"version":"1.1.0"}
 ```
 
 浏览器打开 `http://<服务器IP>:8080`，用 `ADMIN_PASSWORD` 登录。
@@ -97,13 +99,15 @@ curl localhost:8080/api/auth/config
 ### 方式二：本地运行
 
 ```bash
-# Go 1.22+
-export GOPROXY=https://goproxy.cn,direct
+# Go 1.24+（依赖已 vendor，构建时不需要联网）
 export ADMIN_PASSWORD='你的密码'
 export DB_PATH=./data/monitor.db
 export LISTEN_ADDR=:8080
 
 go run ./cmd/server
+
+# 微信 ClawBot 终端扫码登录（可选，无浏览器时用）
+go run ./cmd/clawbot-login -db ./data/monitor.db
 ```
 
 ### 真机探测（不开服务，直接看四个平台解析结果）
@@ -123,8 +127,9 @@ go run ./cmd/server
 ```
 .
 ├── cmd/
-│   ├── server/            # 服务入口
-│   └── probe/             # 真机探测工具（scripts/probe.sh 调用）
+│   ├── server/               # 服务入口
+│   ├── clawbot-login/        # 终端扫码登录微信 ClawBot（无浏览器环境的兜底）
+│   └── probe/                # 真机探测工具（scripts/probe.sh 调用）
 ├── internal/
 │   ├── config/            # 环境变量
 │   ├── platform/          # 四个平台解析器 + HTTP 工具
@@ -136,16 +141,21 @@ go run ./cmd/server
 │   │   ├── testdata/      # 真实接口响应（测试夹具）
 │   │   └── *_test.go
 │   ├── monitor/           # 调度器 + 状态机 + 防抖
-│   ├── notify/            # 通知抽象 + QQ Bot + Webhook + 重试
+│   ├── notify/            # 通知抽象 + 微信 + QQ + Webhook + 重试
 │   │   ├── notify.go      # Notifier/Sender 接口、退避重试
+│   │   ├── clawbot.go     # 微信 ClawBot（纯文本模板/context_token 失效处理）
 │   │   ├── qq.go          # QQ OpenAPI v2（token 缓存/业务码判定）
 │   │   ├── webhook.go     # 通用 JSON POST
-│   │   └── multi.go       # 多渠道聚合 + 配置热更新
+│   │   └── multi.go       # 多渠道聚合 + 渠道开关 + 配置热更新
+│   ├── clawbot/           # 微信扫码登录会话（内存）+ 长轮询抓联系人
+│   │   ├── manager.go     # StartLogin/WaitLogin 调度、二维码 PNG 渲染
+│   │   └── *_test.go
 │   ├── store/             # SQLite（modernc.org/sqlite，纯 Go）
 │   └── web/               # HTTP API + SSE + 会话
 │       ├── server.go      # 路由与 API
 │       ├── session.go     # HMAC 签名 Cookie（30 天）
 │       ├── sse.go         # SSE hub（2 秒心跳）
+│       ├── clawbot.go     # 微信 ClawBot 接口（扫码/状态/联系人/推送目标）
 │       ├── qqcallback.go  # QQ 回调（Ed25519 验证 + 提取 openid）
 │       ├── pages.go       # 页面路由
 │       └── static/        # 内嵌前端（embed.FS）
@@ -154,7 +164,8 @@ go run ./cmd/server
 │           ├── app.js
 │           └── style.css
 ├── scripts/probe.sh       # 真机验证脚本
-├── Dockerfile             # 多阶段构建（无 node）
+├── vendor/                # 依赖已 vendor（构建不联网）
+├── Dockerfile             # 多阶段构建（无 node，-mod=vendor）
 ├── docker-compose.yml
 └── .env.example
 ```
@@ -305,7 +316,139 @@ go test ./internal/monitor/ -v
 
 ---
 
-## 配置 QQ 机器人
+## 配置微信 ClawBot（推荐）
+
+微信 ClawBot 是通过腾讯 **iLink Bot** 平台接入的微信机器人：扫码绑定后，
+开播/下播提醒直接发到微信会话里，不用装 App、不用配公网回调。
+**这是 1.1.0 起的默认通知渠道。**
+
+> 微信不支持 Markdown，所以本渠道发送的是**纯文本模板**（emoji + 全角冒号 + 换行），
+> 详见下方「消息长什么样」。
+
+### 1. 在微信里启用 ClawBot 插件
+
+1. 手机微信升级到 **8.0.70 及以上**（版本不够时设置里看不到插件入口）
+2. 进入 **我 → 设置 → 插件 → ClawBot**
+3. 按提示开启。开启后每个在网页上扫码绑定的 Bot 都会出现在这个列表里
+
+> ⚠️ **一个微信号只能创建 1 个 Bot，且该 Bot 与创建者 1:1 绑定。**
+> 换微信号要重新扫码，旧绑定随之失效（重新扫码也会覆盖本机已保存的旧账号）。
+
+### 2. 网页扫码绑定
+
+登录本系统 → **设置** → **微信 ClawBot** 卡片 → 点 **微信扫码绑定**：
+
+1. 弹窗里出现二维码（由服务端用 `rsc.io/qr` 渲染成 PNG 内联返回，不依赖任何外部二维码服务）
+2. 用手机微信扫码 → 手机上点确认
+3. 状态会依次变成「等待扫码」→「已扫码，请在手机上确认」→「✅ 绑定成功」
+4. 弹窗关闭后，卡片会显示 account_id、监听状态、凭据状态
+
+绑定成功后，`bot_token` 会写进 SQLite 的 `clawbot_account` 表。
+**凭据不会出现在任何接口响应、页面或日志里**，UI 只显示「已保存（不回显）」。
+
+#### 没有浏览器？用终端扫码兜底
+
+服务器没开浏览器、或者只想在 SSH 里搞定：
+
+```bash
+# Docker 部署（镜像里已内置该命令）
+docker exec -it live-monitor /app/live-monitor-clawbot-login
+
+# 源码运行
+go run ./cmd/clawbot-login -db ./data/monitor.db
+```
+
+它会在终端里用半块字符画出二维码（`weixin.PrintQRCode`），扫码成功后把账号写进
+**同一个** SQLite。之后重启主服务即可自动恢复消息监听。
+
+### 3. 抓会话（拿到 ToUserID 与 context_token）
+
+微信要求回复会话时必须带上 `context_token`，它**来自对方发给 Bot 的历史消息**，
+没法凭空生成。所以流程是「先让对方发一条消息」：
+
+1. 在微信里进入 **设置 → 插件 → ClawBot**，找到刚绑定的 Bot
+2. **给它发一条消息**（随便发个字）
+3. 回到网页设置页，点「最近联系人」右上角的 **↻ 刷新**
+4. 列表里出现该会话（昵称 + 最后一条消息）→ 点 **加为推送目标**
+
+之后开播/下播就会推送到这个会话。一个 Bot 可以加多个推送目标（比如自己也加家人的会话）。
+
+> 后台常驻一个 `weixin.Monitor` 长轮询在抓消息，`context_token` 会随每条新消息自动更新，
+> 所以只要对方还偶尔给 Bot 发消息，会话就一直是活的。
+
+### 4. 消息长什么样
+
+**开播**（纯文本，不是 markdown）：
+
+```
+🔴 【开播】B站 · CS-advent
+主播：CS-advent
+标题：LVG vs PV
+时间：11-26 13:50
+https://live.bilibili.com/1883358196
+```
+
+**下播**（带本场时长）：
+
+```
+⚫ 【下播】虎牙 · 老王
+本场时长：1小时23分钟
+https://www.huya.com/123
+```
+
+换行是真正的 `\n`；发送前还会过一次 SDK 的 `weixin.MarkdownToPlainText()` 兜底，
+保证不会把 `**粗体**`、`[文字](链接)` 这种语法原样发到微信里。
+
+### 5. 常见问题
+
+**会话 token 失效（errcode -14 / session timeout）**
+
+iLink 在会话过期时返回 `errcode: -14`。表现：
+- 发消息失败，提示「会话过期，请在微信里给 Bot 发一条消息后重试」
+- 或「最近联系人」还在，但推送一直失败
+
+处理：**在微信里给 Bot 再发一条消息**（会产生新的 `context_token`），
+然后在设置页点「↻ 刷新」并确认推送目标仍在。若反复失败，说明 Bot 会话整体失效了，
+请**重新扫码绑定**。
+
+页面上的「消息监听」状态也会显示这个原因：
+
+```
+会话已失效（errcode -14），收不到新消息，已暂停监听约 60 分钟。
+请到设置页重新扫码绑定微信 ClawBot
+```
+
+**一个微信号只能一个 Bot**
+
+这是平台限制：ClawBot 与创建者微信号 1:1 绑定。重新扫码会覆盖旧绑定，
+旧 Bot 立即失效。同一台机器上只有一个 `clawbot_account`（表里固定 `id=1`）。
+
+**「最近联系人」一直是空的**
+
+说明长轮询还没收到消息。检查：
+1. 微信里确实给**这个** Bot 发了消息（不是发给别的 Bot）
+2. 设置页「消息监听」显示「监听中」而非「未运行」
+3. 容器日志里 `docker compose logs live-monitor | grep clawbot` 没有报错
+
+**内网/离线部署**
+
+`Base URL` 默认 `https://ilinkai.weixin.qq.com`，登录后由 iLink 下发并保存在
+`clawbot_account.base_url`。纯离线环境无法使用微信渠道（需要访问 iLink）。
+
+**安全问题**
+
+`bot_token` 与 `context_token` 都属于凭据：
+- 数据库文件（`data/monitor.db`）要按普通密钥文件对待，别提交、别公开备份
+- 接口只返回 `has_token: true/false`，不会回传 token
+- 日志里不打印 token
+
+---
+
+## 配置 QQ 机器人（可选）
+
+> 1.1.0 起 QQ 渠道降级为**可选**渠道，默认不启用（默认只开微信 ClawBot）。
+> 想用 QQ 推送，去 **设置 → 通知渠道** 勾上「QQ 机器人」，再按下面步骤配置。
+> 已有的 QQ 配置不会丢，随时可以切回去。
 
 ### 1. 创建机器人
 
@@ -321,7 +464,7 @@ go test ./internal/monitor/ -v
 > 只有「收消息 / 抓 openid」才需要独占回调地址。所以直接填现有机器人的凭据，
 > 接收目标填好 openid 就能用。
 
-登录 → **设置** → **通知设置**：
+登录 → **设置** → 勾选「QQ 机器人」→ 展开 **通知设置 → QQ 机器人配置**：
 
 - `QQ 机器人 AppID`：填 AppID
 - `AppSecret`：填 Secret（保存后不再回显，只显示「已配置」）
@@ -410,10 +553,18 @@ docker compose logs live-monitor | grep -i openid
 | PUT | `/api/rooms/{id}` | 修改 `{alias?, enabled?}` |
 | DELETE | `/api/rooms/{id}` | 删除 |
 | POST | `/api/rooms/{id}/check` | 立即检测，返回最新解析结果 |
-| GET | `/api/settings` | 全局设置（secret 字段只返回 `has_secret`） |
+| GET | `/api/settings` | 全局设置（secret 字段只返回 `has_secret`；`notify_channels` 为启用渠道） |
 | PUT | `/api/settings` | 保存设置（secret 传空字符串表示不修改） |
-| POST | `/api/settings/test-notify` | 发送测试通知，返回平台真实响应 |
+| POST | `/api/settings/test-notify` | 发送测试通知，`{"channel":"wechat\|qq\|webhook\|all"}`，返回平台真实响应 |
 | GET | `/api/settings/qq-recent-messages` | 回调收到的最近消息（用于提取 openid） |
+| POST | `/api/clawbot/login/start` | 微信扫码登录：返回 `session_id` / `qr_content` / `qr_png_base64` / `expires_at` |
+| GET | `/api/clawbot/login/poll?session_id=x` | 轮询登录状态：`waiting` / `scanned` / `confirmed` / `expired`（秒回，不阻塞） |
+| POST | `/api/clawbot/logout` | 解绑：停监听 + 清空账号/联系人/推送目标 |
+| GET | `/api/clawbot/status` | 微信状态：`logged_in` / `account_id` / `base_url` / `has_token` / 监听状态 / `targets`（**不含 token**） |
+| GET | `/api/clawbot/contacts?limit=20` | 最近联系人（**不含 context_token**，只给 `has_context`） |
+| POST | `/api/clawbot/targets` | `{"user_id":"..."}` 把联系人加为推送目标 |
+| PUT | `/api/clawbot/targets/{id}` | `{"enabled":true/false}` 启停目标 |
+| DELETE | `/api/clawbot/targets/{id}` | 删除推送目标 |
 | GET | `/api/status` | 概览：房间总数 / 在播 / 今日通知数 |
 | GET | `/api/events?limit=100` | 通知历史 |
 | GET | `/api/stream` | SSE：`room` / `rooms` / `event` 事件 + 2 秒心跳 |
@@ -454,11 +605,15 @@ event: event          # 发生了开播/下播通知
 ## 开发与测试
 
 ```bash
-# 国内网络
-export GOPROXY=https://goproxy.cn,direct
+# 依赖已 vendor 进仓库，构建/测试默认不联网（CI 与本机都不需要 GOPROXY）
+# 需要更新依赖时才临时联网：
+#   export GOPROXY=https://goproxy.cn,direct && go mod tidy && go mod vendor
 
 # 全部测试
 go test ./...
+
+# 微信相关（模板、目标增删、context_token 失效）
+go test ./internal/clawbot/ ./internal/notify/ -v
 
 # 详细输出
 go test ./... -v
@@ -595,6 +750,21 @@ PGID=$(id -g)
   本地 http 调试未设置 `Secure`，功能正常但建议在反代层强制 HTTPS
 - 反向代理换了域名？Cookie 绑定当前域名
 
+### 收不到微信通知
+
+按顺序排查：
+
+1. **没勾选渠道**：设置 → 通知渠道 里「微信 ClawBot」必须勾上（1.1.0 默认只勾这个）
+2. **没绑定**：微信 ClawBot 卡片显示「未绑定」→ 点「微信扫码绑定」
+3. **没有推送目标**：绑定后要让对方**先给 Bot 发一条消息**，才能在「最近联系人」里
+   把它「加为推送目标」。一个目标都没有时不会发送
+4. **会话 token 失效**：错误信息会写「会话过期，请在微信里给 Bot 发一条消息后重试」，
+   让对方再发条消息即可；反复失败就重新扫码
+5. **监听未运行**：卡片上「消息监听」显示「未运行」或带错误原因，见 `docker compose logs live-monitor | grep clawbot`
+
+点卡片上的「发送测试通知（微信）」最快——它直接把失败原因（含 iLink 返回的错误）显示在页面上，
+并写入「通知历史」。
+
 ### 收不到 QQ 通知
 
 按顺序排查「设置 → 通知历史」和日志：
@@ -641,7 +811,8 @@ PGID=$(id -g)
 
 | 层 | 选型 | 说明 |
 |---|---|---|
-| 后端 | Go 1.22+，标准库 `net/http` | 无 Web 框架 |
+| 后端 | Go 1.24+，标准库 `net/http` | 无 Web 框架；依赖已 vendor |
 | 数据库 | SQLite（`modernc.org/sqlite`） | 纯 Go，无 CGO，交叉编译无忧 |
 | 前端 | 原生 HTML/CSS/JS，`embed.FS` 内嵌 | 无 npm / 无构建步骤 / 无境外 CDN |
-| 部署 | 多阶段 Dockerfile + compose | 运行镜像基于 alpine，约 20MB |
+| 微信 | `github.com/daemon365/weixin-clawbot` + `rsc.io/qr` | iLink Bot 扫码登录/收发消息；二维码服务端渲染成 PNG |
+| 部署 | 多阶段 Dockerfile + compose | 运行镜像基于 alpine；`-mod=vendor` 构建，不联网 |

@@ -727,6 +727,233 @@ pre.code {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ===========================================================
+   微信 ClawBot / 通知渠道（1.1.0 新增）
+   沿用上面的设计令牌，不引入新配色体系
+   =========================================================== */
+
+/* 监控页右上角的渠道标识 */
+.page-head-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.channel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.channel-badge-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.channel-badge.is-off {
+  background: var(--bg-elev-2);
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+
+/* 通知渠道勾选卡片 */
+.channel-picker { display: flex; flex-direction: column; gap: 9px; }
+.channel-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.channel-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.channel-option:has(input:checked) {
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  background: var(--primary-soft);
+}
+.channel-option input {
+  width: 16px; height: 16px;
+  margin-top: 2px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.channel-option-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.channel-option-name {
+  font-size: 13.5px;
+  font-weight: 620;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.channel-option-desc { font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+
+/* 首选渠道面板的左侧强调条 */
+.panel-highlight {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+  position: relative;
+}
+.panel-highlight::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--primary);
+}
+
+/* 键值信息行（账号 / 服务地址 / 监听状态） */
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px 16px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+}
+.kv-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kv-key { font-size: 11.5px; color: var(--text-faint); }
+.kv-val { font-size: 13px; word-break: break-all; }
+
+.banner-info {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+  color: var(--text-dim);
+  align-items: flex-start;
+  line-height: 1.55;
+}
+.banner-info strong { color: var(--text); }
+
+/* 联系人与推送目标列表 */
+.clawbot-section { margin-top: 16px; }
+.clawbot-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+.clawbot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.clawbot-row-main { flex: 1 1 200px; min-width: 0; }
+.clawbot-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.clawbot-row-text {
+  font-size: 12px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clawbot-row-id {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  word-break: break-all;
+}
+.clawbot-row .btn { flex: 0 0 auto; }
+.clawbot-actions {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* 可折叠的次要配置 */
+.collapsible {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  margin-top: 12px;
+  overflow: hidden;
+}
+.collapsible > summary {
+  padding: 11px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text-dim);
+  user-select: none;
+  list-style: none;
+}
+.collapsible > summary::-webkit-details-marker { display: none; }
+.collapsible > summary::before { content: "▸ "; color: var(--text-faint); }
+.collapsible[open] > summary::before { content: "▾ "; }
+.collapsible > summary:hover { background: var(--bg-hover); color: var(--text); }
+.collapsible-body { padding: 14px; border-top: 1px solid var(--border); }
+
+/* 扫码登录弹窗 */
+.modal-narrow { max-width: 400px; }
+.steps {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.8;
+}
+.steps strong { color: var(--text); }
+.qr-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 232px;
+  padding: 10px;
+  background: #fff; /* 二维码必须白底，深色主题下也要保证可扫 */
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
+.qr-img {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  image-rendering: pixelated; /* 放大后边缘更锐利，利于扫码 */
+}
+.qr-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #5b6678;
+  font-size: 13px;
+}
+.qr-status {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 12px 0 2px;
+  color: var(--text-dim);
+}
+.qr-status.is-ready { color: var(--primary); }
+.qr-status.is-scanned { color: var(--warn); }
+.qr-status.is-done { color: var(--ok); }
+.qr-status.is-error { color: var(--danger); }
+
 /* ---------------- 响应式 ---------------- */
 
 @media (max-width: 900px) {

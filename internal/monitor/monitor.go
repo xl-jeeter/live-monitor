@@ -539,12 +539,14 @@ func (m *Monitor) buildMessage(room *store.Room, notifyType string, liveSinceOve
 	name := room.DisplayName()
 
 	if notifyType == "live" {
-		liveTime := "刚刚"
+		liveAt := m.Now()
 		if t := parseLiveTime(room.LiveTime); t != nil {
-			liveTime = t.Format("2006-01-02 15:04:05")
+			liveAt = *t
 		} else if t, err := time.Parse(time.RFC3339, room.LiveSince); err == nil {
-			liveTime = t.Format("2006-01-02 15:04:05")
+			liveAt = t
 		}
+		liveTime := liveAt.Format("2006-01-02 15:04:05")
+
 		var b strings.Builder
 		b.WriteString("**直播间**：" + name + "\n\n")
 		if room.Title != "" {
@@ -562,6 +564,11 @@ func (m *Monitor) buildMessage(room *store.Room, notifyType string, liveSinceOve
 			RoomName: name,
 			Platform: room.Platform,
 			Link:     link,
+			// 微信纯文本模板用的结构化字段
+			PlatformCN: platformCN,
+			Anchor:     room.Anchor,
+			RoomTitle:  room.Title,
+			TimeText:   liveAt.Format("01-02 15:04"),
 		}
 	}
 
@@ -597,6 +604,11 @@ func (m *Monitor) buildMessage(room *store.Room, notifyType string, liveSinceOve
 		RoomName: name,
 		Platform: room.Platform,
 		Link:     link,
+		// 微信纯文本模板用的结构化字段
+		PlatformCN:   platformCN,
+		Anchor:       room.Anchor,
+		RoomTitle:    room.Title,
+		DurationText: duration,
 	}
 }
 

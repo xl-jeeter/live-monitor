@@ -3,12 +3,15 @@
 *.db
 *.db-wal
 *.db-shm
+# vendor 里的 .db 是依赖自带的测试夹具，必须一起提交，否则 vendor 构建会缺文件
+!vendor/**/*.db
 
 # 环境变量（含密码，绝不提交）
 .env
 
 # Go 构建产物
 /live-monitor
+/live-monitor-clawbot-login
 /bin/
 *.exe
 

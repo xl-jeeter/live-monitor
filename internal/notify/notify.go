@@ -28,6 +28,16 @@ type Message struct {
 	Platform string
 	// Link 直播间直链，Webhook 会附带；QQ markdown 由 Content 自带
 	Link string
+
+	// ---- 以下为结构化字段，供微信这类「不渲染 markdown」的渠道拼纯文本模板 ----
+	// 都是可选的：为空时微信渠道会退回去解析 Content。
+	PlatformCN string // 平台中文名，如 B站
+	Anchor     string // 主播名
+	RoomTitle  string // 直播间标题
+	// TimeText 已格式化的时间（开播/下播），如 11-26 13:50
+	TimeText string
+	// DurationText 本场直播时长，仅下播通知有，如 1小时23分钟
+	DurationText string
 }
 
 // Result 单个接收目标的发送结果

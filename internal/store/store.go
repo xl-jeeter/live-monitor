@@ -121,6 +121,33 @@ func (s *Store) migrate() error {
 			received_at TEXT NOT NULL,
 			UNIQUE(openid, type)
 		)`,
+
+		// ---- 1.1.0 新增：微信 ClawBot ----
+		// clawbot_account 只存一行（id=1）：一个微信号只能创建 1 个 Bot，
+		// 且与创建者 1:1 绑定，不存在多账号切换的场景。
+		`CREATE TABLE IF NOT EXISTS clawbot_account (
+			id         INTEGER PRIMARY KEY CHECK (id = 1),
+			account_id TEXT NOT NULL,
+			bot_token  TEXT NOT NULL,
+			base_url   TEXT NOT NULL DEFAULT '',
+			user_id    TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		)`,
+		// 联系人来自长轮询：回复对方时必须带 context_token，所以一起存下来。
+		`CREATE TABLE IF NOT EXISTS clawbot_contacts (
+			user_id       TEXT PRIMARY KEY,
+			nickname      TEXT NOT NULL DEFAULT '',
+			last_text     TEXT NOT NULL DEFAULT '',
+			context_token TEXT NOT NULL DEFAULT '',
+			last_at       TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_clawbot_contacts_last_at ON clawbot_contacts(last_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS clawbot_targets (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id    TEXT NOT NULL UNIQUE,
+			enabled    INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL DEFAULT ''
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -250,6 +277,7 @@ func boolToInt(b bool) int {
 func DefaultSettings() *Settings {
 	return &Settings{
 		PollInterval:    60,
+		NotifyChannel:   DefaultNotifyChannel,
 		QQTargets:       []QQTarget{},
 		NotifyOnOffline: true,
 	}
@@ -276,6 +304,12 @@ func (s *Store) GetSettings() (*Settings, error) {
 	}
 	if st.QQTargets == nil {
 		st.QQTargets = []QQTarget{}
+	}
+	// 1.0.x 的库里没有 notify_channel 字段，读完是空串。
+	// 这里补成默认渠道（微信），与「默认用微信 ClawBot」保持一致；
+	// 真正的「用户把三个渠道都取消勾选」在保存时就会被规范化，不会存成空串。
+	if strings.TrimSpace(st.NotifyChannel) == "" {
+		st.NotifyChannel = DefaultNotifyChannel
 	}
 	return st, nil
 }
@@ -395,6 +429,193 @@ func (s *Store) ListUserMessages(limit int) ([]*UserMessage, error) {
 			return nil, err
 		}
 		out = append(out, &m)
+	}
+	return out, rows.Err()
+}
+
+// ---------------- 微信 ClawBot ----------------
+
+// SaveClawbotAccount 保存（覆盖）微信 ClawBot 登录账号。单行表，重新扫码即覆盖。
+func (s *Store) SaveClawbotAccount(a *ClawbotAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a.CreatedAt == "" {
+		a.CreatedAt = NowRFC3339()
+	}
+	if a.BaseURL == "" {
+		a.BaseURL = "https://ilinkai.weixin.qq.com"
+	}
+	_, err := s.db.Exec(`INSERT INTO clawbot_account (id, account_id, bot_token, base_url, user_id, created_at)
+		VALUES (1, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			account_id=excluded.account_id, bot_token=excluded.bot_token,
+			base_url=excluded.base_url, user_id=excluded.user_id, created_at=excluded.created_at`,
+		a.AccountID, a.BotToken, a.BaseURL, a.UserID, a.CreatedAt)
+	return err
+}
+
+// GetClawbotAccount 读取登录账号；未登录返回 ErrNotFound。
+// 返回值含 bot_token，调用方必须自行保证不外泄。
+func (s *Store) GetClawbotAccount() (*ClawbotAccount, error) {
+	var a ClawbotAccount
+	err := s.db.QueryRow(`SELECT account_id, bot_token, base_url, user_id, created_at
+		FROM clawbot_account WHERE id = 1`).
+		Scan(&a.AccountID, &a.BotToken, &a.BaseURL, &a.UserID, &a.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// ClearClawbot 退出登录：清空账号、联系人与推送目标
+func (s *Store) ClearClawbot() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, stmt := range []string{
+		`DELETE FROM clawbot_account`,
+		`DELETE FROM clawbot_contacts`,
+		`DELETE FROM clawbot_targets`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertClawbotContact 记录/更新一个最近联系人（同一 user_id 只保留最新）。
+//
+// 注意：context_token 会随每条新消息变化，必须用最新的覆盖旧值，
+// 否则回复时会因为 token 过期而失败。
+func (s *Store) UpsertClawbotContact(c *ClawbotContact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.LastAt == "" {
+		c.LastAt = NowRFC3339()
+	}
+	_, err := s.db.Exec(`INSERT INTO clawbot_contacts (user_id, nickname, last_text, context_token, last_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			nickname      = CASE WHEN excluded.nickname != '' THEN excluded.nickname ELSE clawbot_contacts.nickname END,
+			last_text     = excluded.last_text,
+			context_token = CASE WHEN excluded.context_token != '' THEN excluded.context_token ELSE clawbot_contacts.context_token END,
+			last_at       = excluded.last_at`,
+		c.UserID, c.Nickname, c.LastText, c.ContextToken, c.LastAt)
+	return err
+}
+
+// ListClawbotContacts 最近联系人，按最后消息时间倒序
+func (s *Store) ListClawbotContacts(limit int) ([]*ClawbotContact, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`SELECT user_id, nickname, last_text, context_token, last_at
+		FROM clawbot_contacts ORDER BY last_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*ClawbotContact{}
+	for rows.Next() {
+		var c ClawbotContact
+		if err := rows.Scan(&c.UserID, &c.Nickname, &c.LastText, &c.ContextToken, &c.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// GetClawbotContact 按 user_id 查询联系人
+func (s *Store) GetClawbotContact(userID string) (*ClawbotContact, error) {
+	var c ClawbotContact
+	err := s.db.QueryRow(`SELECT user_id, nickname, last_text, context_token, last_at
+		FROM clawbot_contacts WHERE user_id = ?`, userID).
+		Scan(&c.UserID, &c.Nickname, &c.LastText, &c.ContextToken, &c.LastAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// AddClawbotTarget 添加推送目标（重复添加视为成功，不报错）
+func (s *Store) AddClawbotTarget(userID string) (*ClawbotTarget, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := NowRFC3339()
+	_, err := s.db.Exec(`INSERT INTO clawbot_targets (user_id, enabled, created_at)
+		VALUES (?, 1, ?)
+		ON CONFLICT(user_id) DO UPDATE SET enabled = 1`,
+		userID, now)
+	if err != nil {
+		return nil, err
+	}
+	t := &ClawbotTarget{UserID: userID, Enabled: true, CreatedAt: now}
+	// 回读 id（重复添加时保留原来的 id）
+	if err := s.db.QueryRow(`SELECT id, created_at FROM clawbot_targets WHERE user_id = ?`, userID).
+		Scan(&t.ID, &t.CreatedAt); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// DeleteClawbotTarget 按 id 删除推送目标
+func (s *Store) DeleteClawbotTarget(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM clawbot_targets WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetClawbotTargetEnabled 启用/停用某个推送目标
+func (s *Store) SetClawbotTargetEnabled(id int64, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE clawbot_targets SET enabled = ? WHERE id = ?`, boolToInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListClawbotTargets 推送目标列表（联表带出昵称与最后消息，方便 UI 直接展示）
+func (s *Store) ListClawbotTargets() ([]*ClawbotTarget, error) {
+	rows, err := s.db.Query(`SELECT t.id, t.user_id, t.enabled, t.created_at,
+			COALESCE(c.nickname, ''), COALESCE(c.last_text, ''), COALESCE(c.last_at, '')
+		FROM clawbot_targets t
+		LEFT JOIN clawbot_contacts c ON c.user_id = t.user_id
+		ORDER BY t.id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*ClawbotTarget{}
+	for rows.Next() {
+		var t ClawbotTarget
+		var enabled int
+		if err := rows.Scan(&t.ID, &t.UserID, &enabled, &t.CreatedAt,
+			&t.Nickname, &t.LastText, &t.LastAt); err != nil {
+			return nil, err
+		}
+		t.Enabled = enabled == 1
+		out = append(out, &t)
 	}
 	return out, rows.Err()
 }

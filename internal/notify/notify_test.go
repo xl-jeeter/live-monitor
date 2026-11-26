@@ -416,7 +416,11 @@ func TestMultiSenderSkipsOfflineWhenDisabled(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := NewMultiSender(Config{WebhookURL: srv.URL, NotifyOnOffline: false})
+	// 1.1.0 起默认渠道是微信，这里显式只勾选 webhook 才符合本用例的意图
+	m := NewMultiSender(Config{
+		Channels:   []string{"webhook"},
+		WebhookURL: srv.URL, NotifyOnOffline: false,
+	})
 	// 替换为快速重试
 	m.wh.retry = fastRetry()
 
@@ -442,7 +446,8 @@ func TestMultiSenderRaceWithUpdate(t *testing.T) {
 	defer srv.Close()
 
 	m := NewMultiSender(Config{
-		QQAppID: "app", QQAppSecret: "secret", QQAPIBase: srv.URL,
+		Channels: []string{"qq"},
+		QQAppID:  "app", QQAppSecret: "secret", QQAPIBase: srv.URL,
 		QQTargets:       []QQTarget{{Type: "user", OpenID: "u1"}},
 		NotifyOnOffline: true,
 	})
@@ -471,7 +476,8 @@ func TestMultiSenderRaceWithUpdate(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
 			m.Update(Config{
-				QQAppID: "app", QQAppSecret: "secret", QQAPIBase: srv.URL,
+				Channels: []string{"qq"},
+				QQAppID:  "app", QQAppSecret: "secret", QQAPIBase: srv.URL,
 				QQTargets: []QQTarget{
 					{Type: "user", OpenID: "u1"},
 					{Type: "group", OpenID: "g1"},

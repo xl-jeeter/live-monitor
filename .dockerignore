@@ -1,4 +1,5 @@
 # 数据目录不进入构建上下文（避免把数据库打进镜像）
+# 注意：vendor/ 需要一起打包，这里不做忽略
 data/
 *.db
 *.db-wal
@@ -18,6 +19,7 @@ docs/
 
 # 构建产物
 /live-monitor
+/live-monitor-clawbot-login
 /bin/
 
 coverage.out

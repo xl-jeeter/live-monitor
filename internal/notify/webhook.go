@@ -88,7 +88,7 @@ func (n *WebhookNotifier) Send(ctx context.Context, msg Message) []Result {
 			return "", Permanent(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "live-monitor/1.0")
+		req.Header.Set("User-Agent", "live-monitor/1.1")
 		if n.cfg.Secret != "" {
 			req.Header.Set("X-Webhook-Secret", n.cfg.Secret)
 		}

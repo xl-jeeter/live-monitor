@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Room 被监控的房间。
 //
@@ -42,10 +45,23 @@ func (r *Room) DisplayName() string {
 	return r.RoomID
 }
 
+// 通知渠道标识。notify_channel 里存逗号分隔的渠道名，默认只开微信。
+const (
+	ChannelWechat  = "wechat"  // 微信 ClawBot（iLink Bot，默认渠道）
+	ChannelQQ      = "qq"      // QQ 官方机器人 OpenAPI v2
+	ChannelWebhook = "webhook" // 通用 Webhook
+
+	// DefaultNotifyChannel 新装用户的默认通知渠道
+	DefaultNotifyChannel = ChannelWechat
+)
+
 // Settings 全局设置（单行表）
 type Settings struct {
 	PollInterval int `json:"poll_interval"` // 秒，30~600
 
+	// NotifyChannel 启用的通知渠道，逗号分隔（wechat / qq / webhook），默认 wechat。
+	// 多选可用 "wechat,qq" 这样的形式。
+	NotifyChannel   string     `json:"notify_channel"`
 	QQAppID         string     `json:"qq_app_id"`
 	QQAppSecret     string     `json:"qq_app_secret"` // 内部使用，接口不返回明文
 	QQSandbox       bool       `json:"qq_sandbox"`
@@ -55,6 +71,102 @@ type Settings struct {
 	NotifyOnOffline bool       `json:"notify_on_offline"`
 
 	UpdatedAt string `json:"updated_at"`
+}
+
+// Channels 返回规范化后的启用渠道列表（去重、固定顺序、过滤非法值）
+func (s *Settings) Channels() []string {
+	return ParseNotifyChannels(s.NotifyChannel)
+}
+
+// ChannelEnabled 判断某个渠道是否在启用列表里
+func (s *Settings) ChannelEnabled(name string) bool {
+	for _, c := range s.Channels() {
+		if c == name {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseNotifyChannels 解析 notify_channel 字段。
+//
+// 规则：
+//   - 逗号分隔，大小写/空格无关
+//   - 固定按 wechat → qq → webhook 的顺序输出去重结果，保证 UI 与日志稳定
+//   - 空值或全是非法值时回退到默认渠道（微信），避免「一个渠道都没选」导致静默不推送
+func ParseNotifyChannels(raw string) []string {
+	has := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case ChannelWechat:
+			has[ChannelWechat] = true
+		case ChannelQQ:
+			has[ChannelQQ] = true
+		case ChannelWebhook:
+			has[ChannelWebhook] = true
+		}
+	}
+	if len(has) == 0 {
+		return []string{DefaultNotifyChannel}
+	}
+	out := make([]string, 0, len(has))
+	for _, name := range []string{ChannelWechat, ChannelQQ, ChannelWebhook} {
+		if has[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// FormatNotifyChannels 把渠道列表拼回数据库里存的字符串
+func FormatNotifyChannels(list []string) string {
+	return strings.Join(ParseNotifyChannels(strings.Join(list, ",")), ",")
+}
+
+// NotifyChannelNames 渠道的中文名，用于日志与 UI
+func NotifyChannelNames() map[string]string {
+	return map[string]string{
+		ChannelWechat:  "微信 ClawBot",
+		ChannelQQ:      "QQ 机器人",
+		ChannelWebhook: "通用 Webhook",
+	}
+}
+
+// ClawbotAccount 微信 ClawBot 登录账号。
+//
+// 每个微信号只能创建 1 个 Bot，且与创建者 1:1 绑定，所以这张表只存一行（id=1）。
+type ClawbotAccount struct {
+	AccountID string `json:"account_id"`
+	// BotToken 机器人凭证，内部使用：绝不落到日志、接口响应或前端
+	BotToken string `json:"-"`
+	BaseURL  string `json:"base_url"`
+	// UserID 创建者（微信号）的 iLink 用户 id
+	UserID    string `json:"user_id"`
+	CreatedAt string `json:"created_at"`
+}
+
+// ClawbotContact 从长轮询里抓到的最近联系人（给对方发消息需要 ContextToken）。
+type ClawbotContact struct {
+	UserID   string `json:"user_id"`
+	Nickname string `json:"nickname"`
+	LastText string `json:"last_text"`
+	// ContextToken 回复会话的凭证，来自对方发给 Bot 的消息。
+	// 它等价于「会话密钥」，绝不能返回给前端。
+	ContextToken string `json:"-"`
+	LastAt       string `json:"last_at"`
+}
+
+// ClawbotTarget 微信推送目标（从联系人里挑选）
+type ClawbotTarget struct {
+	ID        int64  `json:"id"`
+	UserID    string `json:"user_id"`
+	Enabled   bool   `json:"enabled"`
+	CreatedAt string `json:"created_at"`
+
+	// 以下字段由 contacts 联表带出，仅供 UI 展示，不落库
+	Nickname string `json:"nickname,omitempty"`
+	LastText string `json:"last_text,omitempty"`
+	LastAt   string `json:"last_at,omitempty"`
 }
 
 // QQTarget QQ 消息接收目标

@@ -189,6 +189,7 @@
   function loadMonitor() {
     loadRooms();
     loadStats();
+    loadChannelBadge();
   }
 
   function loadStats() {
@@ -566,6 +567,7 @@
     loadSettings();
     loadEvents();
     loadRecentMessages();
+    loadClawbot();
     var cb = location.origin + '/api/qq/callback';
     document.getElementById('callback-url').textContent = cb;
   }
@@ -805,6 +807,8 @@
     api('/api/settings').then(function (s) {
       state.settings = s;
       document.getElementById('poll-interval').value = s.poll_interval;
+      renderChannelChecks(s.notify_channels || []);
+      renderChannelBadge(s.notify_channels || []);
       document.getElementById('qq-app-id').value = s.qq_app_id || '';
       document.getElementById('qq-app-secret').value = '';
       document.getElementById('qq-app-secret').placeholder = s.qq_has_secret ? '已配置，留空不修改' : '未配置，请填写';
@@ -956,7 +960,8 @@
       head.style.marginBottom = '6px';
 
       var title = document.createElement('strong');
-      title.textContent = ch.channel === 'qq' ? 'QQ Bot' : 'Webhook';
+      var channelNames = { wechat: '微信 ClawBot', qq: 'QQ Bot', webhook: 'Webhook', all: '全部渠道' };
+      title.textContent = channelNames[ch.channel] || ch.channel;
       head.appendChild(title);
 
       var badge = document.createElement('span');
@@ -1000,7 +1005,7 @@
     if (!(res.channels || []).length) {
       var p = document.createElement('p');
       p.className = 'field-hint';
-      p.textContent = '没有可用的通知渠道，请先配置 QQ Bot 或 Webhook。';
+      p.textContent = '没有可用的通知渠道，请先绑定微信 ClawBot，或配置 QQ Bot / Webhook。';
       box.appendChild(p);
     }
   }
@@ -1065,7 +1070,7 @@
 
       var chBadge = document.createElement('span');
       chBadge.className = 'badge badge-neutral';
-      chBadge.textContent = e.channel === 'qq' ? 'QQ' : 'Webhook';
+      chBadge.textContent = ({ wechat: '微信', qq: 'QQ', webhook: 'Webhook' })[e.channel] || e.channel || '—';
       line1.appendChild(chBadge);
 
       var okBadge = document.createElement('span');
@@ -1174,6 +1179,481 @@
     });
   }
 
+  // ===========================================================
+  // 微信 ClawBot（1.1.0）
+  // ===========================================================
+
+  var CHANNEL_LABELS = { wechat: '微信推送', qq: 'QQ 推送', webhook: 'Webhook 推送' };
+
+  var claw = {
+    status: null,
+    contacts: [],
+    targets: [],
+    loginSession: null,
+    pollTimer: null,
+    countdownTimer: null
+  };
+
+  // ---- 监控页右上角的渠道标识 ----
+  function loadChannelBadge() {
+    api('/api/settings').then(function (s) {
+      renderChannelBadge(s.notify_channels || []);
+    }).catch(function () {
+      var el = document.getElementById('channel-badge');
+      if (el) el.classList.add('is-off');
+    });
+  }
+
+  function renderChannelBadge(channels) {
+    var el = document.getElementById('channel-badge');
+    var text = document.getElementById('channel-badge-text');
+    if (!el || !text) return;
+    var names = channels.map(function (c) { return CHANNEL_LABELS[c] || c; });
+    if (!names.length) {
+      el.classList.add('is-off');
+      text.textContent = '未启用通知';
+      return;
+    }
+    el.classList.remove('is-off');
+    text.textContent = names.join(' + ');
+    el.title = '当前生效的通知渠道：' + names.join('、');
+  }
+
+  // ---- 状态加载 ----
+  function loadClawbot() {
+    return api('/api/clawbot/status').then(function (st) {
+      claw.status = st;
+      renderClawbot();
+      if (st.logged_in) loadClawbotContacts();
+      return st;
+    }).catch(function (e) {
+      toast('读取微信 ClawBot 状态失败：' + e.message, 'err');
+    });
+  }
+
+  function renderClawbot() {
+    var st = claw.status || {};
+    var loggedIn = !!st.logged_in;
+
+    document.getElementById('clawbot-logged-out').hidden = loggedIn;
+    document.getElementById('clawbot-logged-in').hidden = !loggedIn;
+
+    var badge = document.getElementById('clawbot-state-badge');
+    if (loggedIn) {
+      badge.className = 'badge badge-ok';
+      badge.textContent = '已绑定';
+    } else {
+      badge.className = 'badge badge-neutral';
+      badge.textContent = '未绑定';
+    }
+    if (!loggedIn) return;
+
+    document.getElementById('clawbot-account').textContent = st.account_id || '—';
+    document.getElementById('clawbot-base-url').textContent = st.base_url || '—';
+    document.getElementById('clawbot-token-state').textContent = st.has_token ? '已保存（不回显）' : '缺失，请重新绑定';
+
+    var mon = document.getElementById('clawbot-monitor');
+    if (st.monitor_running) {
+      var when = st.monitor_last_event_at ? '，最近活动 ' + relTime(st.monitor_last_event_at) : '';
+      mon.innerHTML = '';
+      var d = document.createElement('span');
+      d.className = 'badge badge-ok';
+      d.textContent = '监听中';
+      mon.appendChild(d);
+      mon.appendChild(document.createTextNode(when));
+    } else {
+      mon.innerHTML = '';
+      var off = document.createElement('span');
+      off.className = 'badge badge-warn';
+      off.textContent = '未运行';
+      mon.appendChild(off);
+    }
+    if (st.monitor_error) {
+      var errLine = document.createElement('div');
+      errLine.className = 'event-error';
+      errLine.style.marginTop = '4px';
+      errLine.textContent = st.monitor_error;
+      mon.appendChild(errLine);
+    }
+
+    // 已经是「有推送目标」时，把「去微信发消息」的引导收起来
+    var next = document.getElementById('clawbot-nextstep');
+    if (next) next.hidden = (st.targets || []).length > 0;
+
+    claw.targets = st.targets || [];
+    renderClawbotTargets();
+  }
+
+  // ---- 最近联系人 ----
+  function loadClawbotContacts() {
+    return api('/api/clawbot/contacts?limit=20').then(function (res) {
+      claw.contacts = res.contacts || [];
+      renderClawbotContacts();
+    }).catch(function (e) {
+      // 未绑定时这个接口也可能返回 401/503，不打扰用户
+      if (e.message && e.message.indexOf('登录') < 0) {
+        toast('读取微信联系人失败：' + e.message, 'err');
+      }
+    });
+  }
+
+  function renderClawbotContacts() {
+    var box = document.getElementById('clawbot-contacts');
+    if (!box) return;
+    box.innerHTML = '';
+
+    if (!claw.contacts.length) {
+      var p = document.createElement('p');
+      p.className = 'field-hint';
+      p.style.margin = '0';
+      p.textContent = '暂无会话。请在微信里进入 设置 → 插件 → ClawBot，给这个 Bot 发一条消息，然后点右上角「↻ 刷新」。';
+      box.appendChild(p);
+      return;
+    }
+
+    claw.contacts.forEach(function (c) {
+      var row = document.createElement('div');
+      row.className = 'clawbot-row';
+
+      var main = document.createElement('div');
+      main.className = 'clawbot-row-main';
+
+      var name = document.createElement('div');
+      name.className = 'clawbot-row-name';
+      name.textContent = c.nickname || '微信用户';
+      if (!c.has_context) {
+        var warn = document.createElement('span');
+        warn.className = 'badge badge-warn';
+        warn.textContent = '缺会话凭据';
+        warn.title = '还没有抓到 context_token，请让 TA 再给 Bot 发一条消息';
+        name.appendChild(warn);
+      }
+      if (c.is_target) {
+        var tg = document.createElement('span');
+        tg.className = 'badge badge-info';
+        tg.textContent = '已是目标';
+        name.appendChild(tg);
+      }
+      main.appendChild(name);
+
+      var text = document.createElement('div');
+      text.className = 'clawbot-row-text';
+      text.textContent = (c.last_text || '（无文本内容）') + (c.last_at ? ' · ' + relTime(c.last_at) : '');
+      text.title = c.last_text || '';
+      main.appendChild(text);
+
+      var uid = document.createElement('div');
+      uid.className = 'clawbot-row-id';
+      uid.textContent = c.user_id;
+      main.appendChild(uid);
+
+      row.appendChild(main);
+
+      if (!c.is_target) {
+        var addBtn = document.createElement('button');
+        addBtn.className = 'btn btn-ghost btn-sm';
+        addBtn.type = 'button';
+        addBtn.textContent = '加为推送目标';
+        addBtn.disabled = !c.has_context;
+        if (!c.has_context) addBtn.title = '缺少会话凭据，请让 TA 先给 Bot 发一条消息';
+        addBtn.addEventListener('click', function () { addClawbotTarget(c.user_id, addBtn); });
+        row.appendChild(addBtn);
+      }
+
+      box.appendChild(row);
+    });
+  }
+
+  // ---- 推送目标 ----
+  function renderClawbotTargets() {
+    var box = document.getElementById('clawbot-targets');
+    if (!box) return;
+    box.innerHTML = '';
+
+    if (!claw.targets.length) {
+      var p = document.createElement('p');
+      p.className = 'field-hint';
+      p.style.margin = '0';
+      p.textContent = '还没有推送目标。从上面的联系人里点「加为推送目标」，至少加一个才能收到微信通知。';
+      box.appendChild(p);
+      return;
+    }
+
+    claw.targets.forEach(function (t) {
+      var row = document.createElement('div');
+      row.className = 'clawbot-row';
+
+      var main = document.createElement('div');
+      main.className = 'clawbot-row-main';
+
+      var name = document.createElement('div');
+      name.className = 'clawbot-row-name';
+      name.textContent = t.nickname || '微信用户';
+      var badge = document.createElement('span');
+      badge.className = 'badge ' + (t.enabled ? 'badge-ok' : 'badge-neutral');
+      badge.textContent = t.enabled ? '启用' : '已停用';
+      name.appendChild(badge);
+      main.appendChild(name);
+
+      var uid = document.createElement('div');
+      uid.className = 'clawbot-row-id';
+      uid.textContent = t.user_id;
+      main.appendChild(uid);
+
+      row.appendChild(main);
+
+      var toggle = document.createElement('button');
+      toggle.className = 'btn btn-ghost btn-sm';
+      toggle.type = 'button';
+      toggle.textContent = t.enabled ? '停用' : '启用';
+      toggle.addEventListener('click', function () { toggleClawbotTarget(t, toggle); });
+      row.appendChild(toggle);
+
+      var del = document.createElement('button');
+      del.className = 'btn btn-danger btn-sm';
+      del.type = 'button';
+      del.textContent = '删除';
+      del.addEventListener('click', function () {
+        if (!confirm('确定删除这个推送目标吗？\n' + (t.nickname || t.user_id))) return;
+        del.disabled = true;
+        api('/api/clawbot/targets/' + t.id, { method: 'DELETE' }).then(function () {
+          toast('已删除推送目标', 'ok');
+          loadClawbot();
+        }).catch(function (e) { toast('删除失败：' + e.message, 'err'); })
+          .finally(function () { del.disabled = false; });
+      });
+      row.appendChild(del);
+
+      box.appendChild(row);
+    });
+  }
+
+  function addClawbotTarget(userID, btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> 添加中';
+    api('/api/clawbot/targets', { method: 'POST', body: JSON.stringify({ user_id: userID }) })
+      .then(function (res) {
+        toast('已加为推送目标', 'ok');
+        if (res && res.warning) toast(res.warning, 'info');
+        loadClawbot();
+      })
+      .catch(function (e) { toast('添加失败：' + e.message, 'err'); })
+      .finally(function () {
+        btn.disabled = false;
+        btn.textContent = '加为推送目标';
+      });
+  }
+
+  function toggleClawbotTarget(t, btn) {
+    btn.disabled = true;
+    api('/api/clawbot/targets/' + t.id, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: !t.enabled })
+    }).then(function () {
+      loadClawbot();
+    }).catch(function (e) { toast('保存失败：' + e.message, 'err'); })
+      .finally(function () { btn.disabled = false; });
+  }
+
+  // ---- 扫码登录 ----
+  var clawModal = document.getElementById('clawbot-modal');
+
+  function openClawModal() {
+    clawModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    startClawLogin();
+  }
+
+  function closeClawModal() {
+    clawModal.hidden = true;
+    document.body.style.overflow = '';
+    stopClawLogin();
+  }
+
+  function stopClawLogin() {
+    if (claw.pollTimer) { clearTimeout(claw.pollTimer); claw.pollTimer = null; }
+    if (claw.countdownTimer) { clearInterval(claw.countdownTimer); claw.countdownTimer = null; }
+    claw.loginSession = null;
+  }
+
+  function setQRStatus(text, cls) {
+    var el = document.getElementById('clawbot-qr-status');
+    el.className = 'qr-status' + (cls ? ' is-' + cls : '');
+    el.textContent = text;
+  }
+
+  function startClawLogin() {
+    stopClawLogin();
+    var img = document.getElementById('clawbot-qr');
+    var ph = document.getElementById('clawbot-qr-placeholder');
+    var errEl = document.getElementById('clawbot-qr-error');
+    img.hidden = true;
+    ph.hidden = false;
+    errEl.hidden = true;
+    setQRStatus('正在获取二维码…');
+    document.getElementById('clawbot-qr-countdown').textContent = '';
+
+    api('/api/clawbot/login/start', { method: 'POST', body: '{}' }).then(function (res) {
+      claw.loginSession = res;
+      showQR(res.qr_png_base64);
+      startCountdown(res.expires_at);
+      setQRStatus('等待扫码…', 'ready');
+      pollClawLogin();
+    }).catch(function (e) {
+      ph.hidden = true;
+      setQRStatus('获取二维码失败', 'error');
+      errEl.textContent = e.message;
+      errEl.hidden = false;
+    });
+  }
+
+  function showQR(base64) {
+    if (!base64) return;
+    var img = document.getElementById('clawbot-qr');
+    var ph = document.getElementById('clawbot-qr-placeholder');
+    img.src = 'data:image/png;base64,' + base64;
+    img.hidden = false;
+    ph.hidden = true;
+  }
+
+  function startCountdown(expiresAt) {
+    if (claw.countdownTimer) clearInterval(claw.countdownTimer);
+    var target = new Date(expiresAt).getTime();
+    var el = document.getElementById('clawbot-qr-countdown');
+
+    function tick() {
+      var left = Math.max(0, target - Date.now());
+      var s = Math.ceil(left / 1000);
+      if (s <= 0) {
+        el.textContent = '二维码已过期';
+        return;
+      }
+      var mm = Math.floor(s / 60);
+      var ss = s % 60;
+      el.textContent = '二维码有效期剩余 ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
+    }
+    tick();
+    claw.countdownTimer = setInterval(tick, 1000);
+  }
+
+  function pollClawLogin() {
+    if (!claw.loginSession) return;
+    var sid = claw.loginSession.session_id;
+
+    api('/api/clawbot/login/poll?session_id=' + encodeURIComponent(sid)).then(function (res) {
+      if (!claw.loginSession) return;
+
+      // 服务端可能刷新过二维码（原二维码过期）
+      if (res.qr_png_base64 && res.qr_png_base64 !== claw.loginSession.qr_png_base64) {
+        claw.loginSession.qr_png_base64 = res.qr_png_base64;
+        showQR(res.qr_png_base64);
+        setQRStatus('二维码已刷新，请重新扫码', 'ready');
+      }
+
+      if (res.status === 'waiting') {
+        setQRStatus('等待扫码…', 'ready');
+      } else if (res.status === 'scanned') {
+        setQRStatus('已扫码，请在手机上确认登录', 'scanned');
+      } else if (res.status === 'confirmed') {
+        setQRStatus('✅ 绑定成功，正在进入下一步…', 'done');
+        stopClawLogin();
+        toast('微信 ClawBot 绑定成功', 'ok');
+        setTimeout(function () {
+          closeClawModal();
+          loadClawbot();
+          loadSettings();
+        }, 900);
+        return;
+      } else if (res.status === 'expired') {
+        setQRStatus('二维码已过期', 'error');
+        var errEl = document.getElementById('clawbot-qr-error');
+        errEl.textContent = res.error || '登录会话已过期，请点「刷新二维码」';
+        errEl.hidden = false;
+        stopClawLogin();
+        return;
+      }
+      // 继续轮询（2 秒一次，服务端只读快照，不会挂住）
+      claw.pollTimer = setTimeout(pollClawLogin, 2000);
+    }).catch(function (e) {
+      setQRStatus('轮询失败：' + e.message, 'error');
+      if (claw.loginSession) claw.pollTimer = setTimeout(pollClawLogin, 4000);
+    });
+  }
+
+  document.getElementById('clawbot-login-btn').addEventListener('click', openClawModal);
+  document.getElementById('clawbot-modal-close').addEventListener('click', closeClawModal);
+  document.getElementById('clawbot-modal-cancel').addEventListener('click', closeClawModal);
+  document.getElementById('clawbot-qr-refresh').addEventListener('click', startClawLogin);
+  clawModal.addEventListener('click', function (e) { if (e.target === clawModal) closeClawModal(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !clawModal.hidden) closeClawModal();
+  });
+
+  document.getElementById('clawbot-reload-contacts').addEventListener('click', function () {
+    loadClawbotContacts();
+    loadClawbot();
+  });
+
+  // ---- 解绑 ----
+  document.getElementById('clawbot-logout-btn').addEventListener('click', function () {
+    if (!confirm('确定解绑微信吗？\n解绑后会停止消息监听，并清空联系人与推送目标。')) return;
+    var btn = this;
+    btn.disabled = true;
+    api('/api/clawbot/logout', { method: 'POST', body: '{}' }).then(function () {
+      toast('已解绑微信 ClawBot', 'ok');
+      claw.contacts = [];
+      claw.targets = [];
+      loadClawbot();
+    }).catch(function (e) {
+      toast('解绑失败：' + e.message, 'err');
+    }).finally(function () { btn.disabled = false; });
+  });
+
+  // ---- 微信测试通知 ----
+  document.getElementById('clawbot-test-btn').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> 发送中…';
+    var box = document.getElementById('clawbot-test-result');
+    box.innerHTML = '';
+
+    api('/api/settings/test-notify', { method: 'POST', body: JSON.stringify({ channel: 'wechat' }) })
+      .then(function (res) {
+        renderTestResult(box, res);
+        if (res.ok) toast('微信测试通知发送成功', 'ok');
+        else toast('微信测试通知发送失败，详情见下方', 'err');
+      })
+      .catch(function (e) { toast('发送失败：' + e.message, 'err'); })
+      .finally(function () {
+        btn.disabled = false;
+        btn.textContent = '发送测试通知（微信）';
+        loadEvents();
+      });
+  });
+
+  // ---- 渠道勾选保存 ----
+  document.getElementById('save-channels-btn').addEventListener('click', function () {
+    var picked = [];
+    if (document.getElementById('ch-wechat').checked) picked.push('wechat');
+    if (document.getElementById('ch-qq').checked) picked.push('qq');
+    if (document.getElementById('ch-webhook').checked) picked.push('webhook');
+    if (!picked.length) {
+      toast('至少要勾选一个通知渠道（推荐微信 ClawBot）', 'err');
+      return;
+    }
+    saveSettings({ notify_channels: picked }, this).then(function () {
+      renderChannelBadge(picked);
+    }).catch(function () {});
+  });
+
+  function renderChannelChecks(channels) {
+    var set = {};
+    (channels || []).forEach(function (c) { set[c] = true; });
+    document.getElementById('ch-wechat').checked = !!set.wechat;
+    document.getElementById('ch-qq').checked = !!set.qq;
+    document.getElementById('ch-webhook').checked = !!set.webhook;
+  }
+
   // ---------------- 启动 ----------------
 
   route();
@@ -1182,8 +1662,8 @@
   // 页面重新可见时刷新一次（手机切回前台）
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') {
-      if (state.page === 'monitor') { loadRooms(); loadStats(); }
-      else { loadRoomsForSettings(); loadEvents(); }
+      if (state.page === 'monitor') { loadRooms(); loadStats(); loadChannelBadge(); }
+      else { loadRoomsForSettings(); loadEvents(); loadClawbot(); }
     }
   });
 

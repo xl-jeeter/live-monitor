@@ -4,8 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        # 国内网络默认走 goproxy.cn
-        GOPROXY: "${GOPROXY:-https://goproxy.cn,direct}"
+        # 注意：依赖已 vendor 进仓库，构建时不再联网下载模块，
+        # 因此不需要 GOPROXY（国内 / 海外 / CI 都能直接 build）
         # 容器内运行用户的 uid/gid，需与宿主机 ./data 的属主一致，
         # 否则 SQLite 会报 "attempt to write a readonly database"。
         # 用 `id -u` / `id -g` 查自己的值后写进 .env。

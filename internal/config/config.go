@@ -13,6 +13,12 @@ import (
 // DefaultAdminPassword 默认管理员密码（首次运行提示修改）
 const DefaultAdminPassword = "admin123"
 
+// Version 当前版本号。
+//
+// 1.1.0：新增微信 ClawBot（iLink Bot）通知渠道，QQ 降级为可选渠道。
+// 构建时可用 -ldflags "-X main.version=..." 覆盖。
+const Version = "1.1.0"
+
 // Config 运行配置
 type Config struct {
 	// Addr HTTP 监听地址，默认 :8080

@@ -4,31 +4,32 @@
 # 第一阶段：编译 Go 二进制
 #   - CGO_ENABLED=0：modernc.org/sqlite 是纯 Go 实现，无需 CGO，
 #     交叉编译 / 静态链接都没问题
-#   - 国内网络走 goproxy.cn
+#   - -mod=vendor：依赖已 vendor 进仓库，构建时不需要联网拉模块，
+#     规避本机 / GitHub 直连被墙的问题
 #   - 前端用 embed.FS 打进二进制，这一阶段不需要 node
 # ============================================================
 FROM golang:1.24-alpine AS builder
 
-# 国内用户可覆盖：docker compose build --build-arg GOPROXY=...
-ARG GOPROXY=https://goproxy.cn,direct
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 
 ENV CGO_ENABLED=0 \
-    GOPROXY=${GOPROXY} \
+    GOFLAGS=-mod=vendor \
     GOTOOLCHAIN=local
 
 WORKDIR /src
 
-# 先拷贝依赖文件，充分利用层缓存
-COPY go.mod go.sum ./
-RUN go mod download
-
-# 拷贝源码并编译
+# 拷贝源码（vendor/ 已在仓库里，不再需要 go mod download）
 COPY . .
+
+# 编译两个二进制：
+#   live-monitor                 主服务
+#   live-monitor-clawbot-login   终端扫码登录微信 ClawBot（无浏览器环境的兜底）
 RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/live-monitor ./cmd/server
+    go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/live-monitor ./cmd/server && \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/live-monitor-clawbot-login ./cmd/clawbot-login
 
 # ============================================================
 # 第二阶段：运行镜像
@@ -61,6 +62,7 @@ ENV TZ=Asia/Shanghai \
 WORKDIR /app
 
 COPY --from=builder /out/live-monitor /app/live-monitor
+COPY --from=builder /out/live-monitor-clawbot-login /app/live-monitor-clawbot-login
 
 USER app
 
