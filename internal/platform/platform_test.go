@@ -435,6 +435,57 @@ func TestDouyinMissingTTWID(t *testing.T) {
 	}
 }
 
+// 部分 CDN 节点只在站点根路径下发 ttwid（实测容器走 IPv6 时就是这样）：
+// 落地页没 cookie、首页有 cookie，此时必须能正常取到 ttwid 并继续查状态。
+func TestDouyinTTWIDFromRootPage(t *testing.T) {
+	router := &mockRouter{
+		routes: map[string][]byte{
+			"/170447729263":            []byte(`<html>room</html>`),
+			"/":                        []byte(`<html>home</html>`),
+			"/webcast/room/web/enter/": readFixture(t, "douyin_enter_live.json"),
+		},
+		headers: map[string]http.Header{
+			"/170447729263": nil,                    // 落地页不下发 ttwid
+			"/":             ttwidHeader("root-ttw"), // 首页下发
+		},
+	}
+	p, closeFn := newDouyinTestParser(t, router)
+	defer closeFn()
+
+	st, err := p.Fetch(context.Background(), "170447729263")
+	if err != nil {
+		t.Fatalf("应从首页兜底拿到 ttwid，实际失败: %v", err)
+	}
+	if !st.IsLive {
+		t.Errorf("应解析为在播，实际 IsLive=%v", st.IsLive)
+	}
+}
+
+// 落地页和首页都不给 ttwid 时，走 ttwid 注册接口兜底
+func TestDouyinTTWIDViaRegisterFallback(t *testing.T) {
+	router := &mockRouter{
+		routes: map[string][]byte{
+			"/170447729263":            []byte(`<html>room</html>`),
+			"/":                        []byte(`<html>home</html>`),
+			"/ttwid/union/register/":   []byte(`{"message":"success"}`),
+			"/webcast/room/web/enter/": readFixture(t, "douyin_enter_live.json"),
+		},
+		headers: map[string]http.Header{
+			"/ttwid/union/register/": ttwidHeader("reg-ttw"), // 注册接口下发
+		},
+	}
+	p, closeFn := newDouyinTestParser(t, router)
+	defer closeFn()
+
+	st, err := p.Fetch(context.Background(), "170447729263")
+	if err != nil {
+		t.Fatalf("应从注册接口兜底拿到 ttwid，实际失败: %v", err)
+	}
+	if !st.IsLive {
+		t.Errorf("应解析为在播，实际 IsLive=%v", st.IsLive)
+	}
+}
+
 func TestExtractTTWIDFromHeader(t *testing.T) {
 	h := http.Header{}
 	h.Add("Set-Cookie", "UIFID_TEMP=abc; path=/")

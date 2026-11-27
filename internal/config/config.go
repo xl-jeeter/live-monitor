@@ -17,7 +17,7 @@ const DefaultAdminPassword = "admin123"
 //
 // 1.1.0：新增微信 ClawBot（iLink Bot）通知渠道，QQ 降级为可选渠道。
 // 构建时可用 -ldflags "-X main.version=..." 覆盖。
-const Version = "1.1.0"
+const Version = "1.1.1"
 
 // Config 运行配置
 type Config struct {

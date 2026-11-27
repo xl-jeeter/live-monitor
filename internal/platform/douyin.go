@@ -223,31 +223,82 @@ func (p *DouyinParser) invalidateTTWID() {
 // fetchTTWID 访问直播间落地页，从 Set-Cookie 中提取 ttwid
 func (p *DouyinParser) fetchTTWID(ctx context.Context, roomID string) (string, time.Time, error) {
 	landing := fmt.Sprintf("https://live.douyin.com/%s", url.PathEscape(roomID))
-	_, _, header, err := p.HTTP.Do(ctx, Request{
-		URL:    landing,
-		Header: map[string]string{"Accept": "text/html,application/xhtml+xml"},
-	})
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("抖音落地页请求失败: %w", err)
+	// 抖音的 ttwid 下发位置因 CDN 节点而异：
+	//   - 多数节点在「直播间落地页」的 Set-Cookie 里下发
+	//   - 部分节点（尤其走 IPv6 的）只在站点根路径下发
+	// 所以两个都试，拿到就返回。
+	candidates := []string{
+		landing,
+		"https://live.douyin.com/",
+	}
+	var lastErr error
+	for _, u := range candidates {
+		_, _, header, err := p.HTTP.Do(ctx, Request{
+			URL:    u,
+			Header: map[string]string{"Accept": "text/html,application/xhtml+xml"},
+		})
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		// 优先从 Set-Cookie 里找 ttwid；HttpOnly 的 ttwid 不一定每次下发，
+		// 也兜底从 CookieJar 里读。
+		if v := extractTTWID(header, p.HTTP.Client, u); v != "" {
+			return v, time.Now().Add(p.cacheTTL), nil
+		}
 	}
 
-	// 优先从 Set-Cookie 里找 ttwid；HttpOnly 的 ttwid 不一定每次下发，
-	// 也兜底从 CookieJar 里读。
-	ttwid := extractTTWIDFromHeader(header)
-	if ttwid == "" && p.HTTP.Client != nil && p.HTTP.Client.Jar != nil {
-		u, _ := url.Parse(landing)
-		for _, c := range p.HTTP.Client.Jar.Cookies(u) {
-			if c.Name == "ttwid" {
-				ttwid = c.Value
-				break
+	// 最后兜底：ttwid 注册接口（不依赖落地页，任何节点都可用）
+	if v, err := p.registerTTWID(ctx); err == nil && v != "" {
+		return v, time.Now().Add(p.cacheTTL), nil
+	} else if err != nil && lastErr == nil {
+		lastErr = err
+	}
+
+	if lastErr != nil {
+		return "", time.Time{}, fmt.Errorf("抖音获取 ttwid 失败（落地页/首页/注册接口均未取到）: %w", lastErr)
+	}
+	return "", time.Time{}, fmt.Errorf("抖音获取 ttwid 失败（落地页/首页/注册接口均未返回 ttwid Cookie）")
+}
+
+// extractTTWID 先看响应头 Set-Cookie，再看 CookieJar
+func extractTTWID(h http.Header, client *http.Client, rawURL string) string {
+	if v := extractTTWIDFromHeader(h); v != "" {
+		return v
+	}
+	if client != nil && client.Jar != nil {
+		if u, err := url.Parse(rawURL); err == nil {
+			for _, c := range client.Jar.Cookies(u) {
+				if c.Name == "ttwid" {
+					return c.Value
+				}
 			}
 		}
 	}
-	if ttwid == "" {
-		return "", time.Time{}, fmt.Errorf("抖音落地页未返回 ttwid Cookie")
-	}
+	return ""
+}
 
-	return ttwid, time.Now().Add(p.cacheTTL), nil
+// registerTTWID 通过字节的 ttwid 注册接口拿一个设备级 ttwid。
+// 落地页偶尔被风控降级（只给验证页、不下发 Cookie）时用这条兜底。
+func (p *DouyinParser) registerTTWID(ctx context.Context) (string, error) {
+	body := []byte(`{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`)
+	_, _, header, err := p.HTTP.Do(ctx, Request{
+		Method: "POST",
+		URL:    "https://ttwid.bytedance.com/ttwid/union/register/",
+		Header: map[string]string{
+			"Content-Type": "application/json",
+			"Accept":       "application/json",
+		},
+		Body: body,
+	})
+	if err != nil {
+		return "", fmt.Errorf("ttwid 注册接口请求失败: %w", err)
+	}
+	if v := extractTTWIDFromHeader(header); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("ttwid 注册接口未返回 ttwid")
 }
 
 // extractTTWIDFromHeader 从响应头里提取 ttwid

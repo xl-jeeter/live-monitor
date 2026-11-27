@@ -682,6 +682,11 @@ GET https://live.douyin.com/webcast/room/web/enter/?aid=6383&...&web_rid={webRid
   解析器把非 0 的 `status_code` 视为 ttwid 失效，**刷新 ttwid 后重试一次**；
   仍然失败则报错（UI 显示「检测异常」），不会误判为开播/下播。
 - ttwid 缓存 30 分钟，所有房间共享。
+- **ttwid 的下发位置因 CDN 节点而变**：多数节点在直播间落地页下发，但部分节点（尤其是
+  解析到 IPv6、或容器内访问时）**只在站点根路径 `https://live.douyin.com/` 下发**。
+  解析器按「落地页 → 站点首页 → ttwid 注册接口（`https://ttwid.bytedance.com/ttwid/union/register/`）」
+  顺序兜底，任一处拿到即可。这条是 2026-11-27 线上踩到的：容器里落地页返回 200 但没有
+  `Set-Cookie`，导致所有抖音房间显示「检测异常：抖音落地页未返回 ttwid Cookie」。
 - `user_count_str` 在 `data.data[0]` 与 `data.data[0].room_view_stats` 里都有，优先后者。
 - 响应体较大（约 600KB），HTTP 层限制 8MB 上限。测试夹具做了精简（只保留解析用字段）。
 
