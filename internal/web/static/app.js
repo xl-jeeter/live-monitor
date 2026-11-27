@@ -348,6 +348,12 @@
     var stateText = document.createElement('span');
     stateText.className = 'state-text ' + es;
     if (es === 'live') stateText.textContent = r.live_label === '轮播' ? '轮播' : '直播中';
+    else if (es === 'offline' && r.live_label === '受限') {
+      // 房间被平台限制（私密/仅粉丝/审核中），不是我们的故障
+      stateText.textContent = '受限';
+      stateText.className = 'state-text restricted';
+      stateText.title = '平台限制了该房间的访问（私密直播间 / 仅粉丝可见 / 审核中等），监控无法获取状态';
+    }
     else if (es === 'offline') stateText.textContent = r.live_label === '轮播' ? '轮播' : '离线';
     else if (es === 'error') stateText.textContent = '检测异常';
     else stateText.textContent = '待检测';

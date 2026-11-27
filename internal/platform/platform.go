@@ -77,6 +77,9 @@ const (
 	LabelLive    = "直播中"
 	LabelReplay  = "轮播"
 	LabelOffline = "未开播"
+	// LabelRestricted 平台对该房间做了访问限制（需登录/仅粉丝可见/审核中等），
+	// 监控拿不到任何状态，但这不是我们的故障，不要报成「检测异常」。
+	LabelRestricted = "受限"
 )
 
 // Status 一次探测的解析结果

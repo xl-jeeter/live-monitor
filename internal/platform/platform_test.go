@@ -367,22 +367,9 @@ func TestDouyinEndedRoom(t *testing.T) {
 }
 
 func TestDouyinTTWIDRefreshOnRiskControl(t *testing.T) {
-	// 第一次返回风控码 -> 解析器应刷新 ttwid 后重试 -> 第二次成功
+	// 第一次返回「非 4001038」的风控码 -> 解析器应刷新 ttwid 后重试 -> 第二次成功
+	// （4001038 是房间级限制，走「受限」分支不重试，见 TestDouyinRestrictedRoom）
 	var apiCalls int
-	router := &mockRouter{
-		routes: map[string][]byte{
-			"/12345": []byte(`<html></html>`),
-		},
-		headers: map[string]http.Header{"/12345": ttwidHeader("fake-ttwid")},
-	}
-	// 用自定义 handler 包一层，动态切换 webcast 响应
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		router.ServeHTTP(w, r)
-	}))
-	defer srv.Close()
-	_ = srv
-
-	// 直接构造 handler 更直观
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/12345" {
 			w.Header().Add("Set-Cookie", "ttwid=fake-ttwid; Path=/")
@@ -392,7 +379,8 @@ func TestDouyinTTWIDRefreshOnRiskControl(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/webcast/room/web/enter") {
 			apiCalls++
 			if apiCalls == 1 {
-				w.Write(readFixture(t, "douyin_enter_restricted.json"))
+				// 其它风控码（例如 4006401）：仍按 ttwid 失效处理，刷新重试一次
+				w.Write([]byte(`{"status_code":4006401,"data":{"data":[],"user":{"nickname":""},"prompts":"请求异常"}}`))
 				return
 			}
 			w.Write(readFixture(t, "douyin_enter_live.json"))
@@ -483,6 +471,42 @@ func TestDouyinTTWIDViaRegisterFallback(t *testing.T) {
 	}
 	if !st.IsLive {
 		t.Errorf("应解析为在播，实际 IsLive=%v", st.IsLive)
+	}
+}
+
+// 4001038「该内容暂时无法查看」是房间级限制（私密/仅粉丝/审核中），
+// 不是我们的故障：应标记为「受限」，不报错、不反复刷 ttwid。
+func TestDouyinRestrictedRoom(t *testing.T) {
+	router := &mockRouter{
+		routes: map[string][]byte{
+			"/868790218550": []byte(`<html></html>`),
+			"/webcast/room/web/enter/": []byte(
+				`{"status_code":4001038,"data":{"data":[],"user":{"nickname":"受限房间"},"prompts":"该内容暂时无法查看"}}`),
+		},
+		headers: map[string]http.Header{"/868790218550": ttwidHeader("t1")},
+	}
+	p, closeFn := newDouyinTestParser(t, router)
+	defer closeFn()
+
+	st, err := p.Fetch(context.Background(), "868790218550")
+	if err != nil {
+		t.Fatalf("受限房间不应返回错误: %v", err)
+	}
+	if st.IsLive {
+		t.Error("受限房间不应算作在播")
+	}
+	if st.LiveLabel != LabelRestricted {
+		t.Errorf("标签应为 %q，实际 %q", LabelRestricted, st.LiveLabel)
+	}
+	// 不应反复请求 webcast（受限不触发 ttwid 重试）
+	n := 0
+	for _, r := range router.seen {
+		if r.URL.Path == "/webcast/room/web/enter/" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("受限房间应只请求 webcast 一次，实际 %d 次", n)
 	}
 }
 

@@ -469,6 +469,8 @@ html[data-theme="light"] .pf-badge[data-platform="douyin"] { color: #0b3b3a; }
 .state-text.live { color: var(--live); }
 .state-text.offline { color: var(--text-faint); }
 .state-text.error { color: var(--warn); }
+/* 受限：房间被平台限制，非故障——用中性偏黄，区别于「检测异常」的告警黄 */
+.state-text.restricted { color: var(--text-dim); }
 
 .duration {
   font-variant-numeric: tabular-nums;

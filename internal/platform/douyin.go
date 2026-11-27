@@ -151,7 +151,19 @@ func (p *DouyinParser) fetchOnce(ctx context.Context, roomID string) (Status, er
 		return Status{}, fmt.Errorf("抖音 webcast 响应解析失败: %w", err)
 	}
 
-	// 业务风控码（例如 4001038 该内容暂时无法查看）：视为 ttwid 失效，刷新一次
+	// 业务风控码：
+	//   4001038 = 该内容暂时无法查看。实测这是「房间级」限制（私密直播间、仅粉丝可见、
+	//             内容审核中等），换个 ttwid 也没用，页面 HTML 里同样是这句提示。
+	//             这类房间监控拿不到状态，直接标记为「受限」，不算检测失败。
+	//   其它非 0 码仍按 ttwid 失效处理（刷新一次再试）。
+	if resp.StatusCode == 4001038 {
+		return Status{
+			IsLive:    false,
+			LiveLabel: LabelRestricted,
+			Anchor:    resp.Data.User.Nickname,
+			Raw:       json.RawMessage(body),
+		}, nil
+	}
 	if resp.StatusCode != 0 {
 		logParseError(Douyin, roomID, "webcast_enter", body,
 			fmt.Errorf("status_code=%d", resp.StatusCode))
